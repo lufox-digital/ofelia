@@ -11,16 +11,22 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
-// TestE2E_WebUI_ToastAndFocusRestore pins three behaviors of the toast and
-// of the focus restore after a poll rebuild, each of which a user hits:
+// TestE2E_WebUI_ToastAndFocusRestore pins behaviors of the toast, the tabs
+// and the focus restore after a poll rebuild, each of which a user hits:
 //
 //   - the error toast's Dismiss button is drawn in the page's text color
-//     (Pico's button rule turned it white on the white card), and the toast
-//     text does not swallow clicks meant for the rows beneath it;
-//   - a tooltip dismissed with Escape stays dismissed when the poll rebuilds
-//     the row and focus is put back on the new button (SC 1.4.13);
+//     (Pico's button rule turned it white on the white card); the error text
+//     can be selected, while a transient toast lets clicks through to the
+//     rows beneath it;
+//   - Escape dismisses the error toast without moving focus, and the toast
+//     moves away from a control it would hide (SC 2.4.11);
+//   - a tooltip shown to a keyboard user comes back when the poll rebuilds
+//     the row and focus is put back on the new button, and one dismissed
+//     with Escape stays dismissed (SC 1.4.13);
+//   - arrow keys with Ctrl, Alt or Meta are left to the browser;
 //   - a job the form asked to focus after a save is forgotten when the
 //     refresh after that save did not render, so a later poll does not pull
 //     focus out of whatever the user is doing by then.
@@ -65,7 +71,13 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		t.Fatalf("load the UI: %v", err)
 	}
 
-	t.Run("dismiss button readable, toast text lets clicks through", func(t *testing.T) {
+	// onToastText reports whether a click on the toast's text hits the toast.
+	const onToastText = `(() => {
+		const r = document.querySelector('#notice span').getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return !!(hit && hit.closest('#notice')); })()`
+
+	t.Run("dismiss button readable, error text selectable, transient toast lets clicks through", func(t *testing.T) {
 		type toastState struct {
 			Button string `json:"button"`
 			Body   string `json:"body"`
@@ -92,11 +104,45 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if got.Button != got.Body {
 			t.Errorf("Dismiss color = %s, want the page text color %s", got.Button, got.Body)
 		}
-		if got.OnText {
-			t.Errorf("a click on the toast text hits the toast; it should reach the page beneath")
+		if !got.OnText {
+			t.Errorf("the error toast's text does not take the pointer, so it cannot be selected")
 		}
-		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`)); err != nil {
-			t.Fatalf("dismiss the toast: %v", err)
+		err = chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`),
+			chromedp.Evaluate[chromedp.Void](`toast.success('e2e done')`),
+			chromedp.Sleep(300*time.Millisecond),
+		)
+		if err != nil {
+			t.Fatalf("dismiss, then show a success toast: %v", err)
+		}
+		onText, err := chromedp.Run(ctx, chromedp.Evaluate[bool](onToastText))
+		if err != nil {
+			t.Fatalf("read the success toast: %v", err)
+		}
+		if onText {
+			t.Errorf("a click on a success toast hits the toast; it should reach the page beneath")
+		}
+	})
+
+	t.Run("keyboard tooltip comes back after a rebuild", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#jobSearch`)),
+			chromedp.KeyEvent(kb.Tab), // keyboard focus, so :focus-visible
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Sleep(pastRefresh),
+		)
+		if err != nil {
+			t.Fatalf("focus and wait out a refresh: %v", err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => { const a = document.activeElement;
+			const tip = document.getElementById('custom-tooltip');
+			return (a && a.dataset ? a.dataset.action : 'none') + '/' + (tip.hidden ? 'hidden' : 'shown') +
+				(a && a.matches(':focus-visible') ? '' : ' (not focus-visible)'); })()`))
+		if err != nil {
+			t.Fatalf("read focus and tooltip: %v", err)
+		}
+		if got != "run/shown" {
+			t.Fatalf("after a rebuild: focus/tooltip = %q, want %q", got, "run/shown")
 		}
 	})
 
@@ -117,6 +163,79 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		}
 		if got != "run/hidden" {
 			t.Fatalf("after a rebuild: focus/tooltip = %q, want %q", got, "run/hidden")
+		}
+	})
+
+	t.Run("Escape dismisses the error toast and keeps focus", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.KeyEvent("\x1b"),
+			chromedp.Sleep(300*time.Millisecond),
+		)
+		if err != nil {
+			t.Fatalf("show an error toast and press Escape: %v", err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => { const a = document.activeElement;
+			return (a && a.dataset ? a.dataset.action : 'none') + '/' +
+				(document.getElementById('notice').classList.contains('visible') ? 'toast' : 'no toast'); })()`))
+		if err != nil {
+			t.Fatalf("read focus and toast: %v", err)
+		}
+		if got != "run/no toast" {
+			t.Fatalf("after Escape: focus/toast = %q, want %q", got, "run/no toast")
+		}
+	})
+
+	t.Run("toast moves off a control it would hide", func(t *testing.T) {
+		// A control placed where the toast sits, as the last table row's
+		// buttons are when the table fills the viewport.
+		err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const b = document.createElement('button');
+				b.id = 'e2e-probe'; b.textContent = 'probe';
+				b.style.cssText = 'position:fixed;right:2rem;bottom:1.5rem;width:auto';
+				document.querySelector('main').appendChild(b);
+				toast.error('e2e failure');
+			})()`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Focus(chromedp.CSS(`#e2e-probe`)),
+			chromedp.Sleep(300*time.Millisecond),
+		)
+		if err != nil {
+			t.Fatalf("focus a control under the toast: %v", err)
+		}
+		overlap, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+			const a = document.getElementById('e2e-probe').getBoundingClientRect();
+			const b = document.getElementById('notice').getBoundingClientRect();
+			return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; })()`))
+		if err != nil {
+			t.Fatalf("read the positions: %v", err)
+		}
+		if overlap {
+			t.Errorf("the toast still covers the focused control")
+		}
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`document.getElementById('e2e-probe').remove(), document.querySelector('#notice .notice-close').click()`)); err != nil {
+			t.Fatalf("clean up: %v", err)
+		}
+	})
+
+	t.Run("modified arrow keys are left to the browser", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#btn-jobs`)),
+			chromedp.KeyEvent(kb.End, chromedp.KeyModifiers(kb.ModifierCtrl)),
+		)
+		if err != nil {
+			t.Fatalf("press Ctrl+End on the tabs: %v", err)
+		}
+		sel, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.getElementById('btn-jobs').getAttribute('aria-selected')`))
+		if err != nil {
+			t.Fatalf("read the selected tab: %v", err)
+		}
+		if sel != "true" {
+			t.Errorf("Ctrl+End switched the tab; the browser shortcut was swallowed")
 		}
 	})
 

@@ -273,8 +273,9 @@ td.wrap { white-space: normal; word-break: break-all; }
    light surfaces, brand-blue-light on dark ones). Pico's own ring is a
    box-shadow that several components reset with box-shadow: none, and
    its 35% tint was too faint anyway, so its tokens are transparent and
-   this outline is the only ring. :where() keeps the specificity at
-   zero, so a surface with its own ring colour (the footer) overrides. */
+   this outline is the only ring. :where() keeps the element list out of
+   the specificity, which is that of :focus-visible alone (0,1,0), so a
+   surface with its own ring colour (the footer) overrides. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--lx-focus-ring); outline-offset: 3px; }
 
@@ -325,7 +326,9 @@ td.wrap { white-space: normal; word-break: break-all; }
 .dot-ok { background: var(--pico-ins-color); }
 /* Failed differs from success in shape as well as hue (WCAG 1.4.1). */
 .dot-fail { background: var(--pico-del-color); border-radius: 2px; }
-.dot-skip { background: var(--pico-mark-background-color); }
+/* The mark color is too light to see on its own (about 1.25:1); the inset
+   ring in the muted color gives the shape its 3:1 (WCAG 1.4.11). */
+.dot-skip { background: var(--pico-mark-background-color); box-shadow: inset 0 0 0 1px var(--pico-muted-color); }
 .dot-none { background: var(--pico-muted-color); }
 .dot-disabled { background: var(--pico-muted-color); opacity: .5; }
 .dot-running { background: var(--pico-primary); animation: dot-pulse 1.2s ease-in-out infinite; }
@@ -442,16 +445,20 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
      accessibility tree instead of lingering there at opacity 0. */
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
 #notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
+/* An error stays until dismissed and its text can be selected and copied;
+   a transient toast lets clicks through to the rows beneath it. */
+#notice.visible.error { pointer-events: auto; }
+/* Moved up while it would hide the focused control (see app.js). */
+#notice.top { bottom: auto; top: 1rem; }
 @media (prefers-reduced-motion: reduce) {
   #notice { transform: none; transition: opacity .2s, visibility 0s linear .2s; }
   #notice.visible { transition-delay: 0s; }
 }
 #notice.success { border-left-color: var(--pico-ins-color); }
 #notice.error { border-left-color: var(--pico-del-color); }
-/* Only Dismiss takes clicks: the toast sits over the last table rows, and
-   an error toast stays until dismissed. The color is the page's text
-   color: Pico's button rule redefines --pico-color on the button itself
-   as the primary-inverse white, which vanished on the light card. */
+/* The page's text color: Pico's button rule redefines --pico-color on
+   the button itself as the primary-inverse white, which vanished on the
+   light card. */
 #notice .notice-close { margin: 0 0 0 auto; padding: 0 .4rem; width: auto; font-size: var(--fs-xs);
   background: none; border: var(--border-thin); color: var(--page-ink); box-shadow: none;
   pointer-events: auto; }
@@ -521,7 +528,8 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 .spark { display: inline-flex; gap: 2px; align-items: flex-end; height: 16px; }
 .spark i { width: 5px; height: 10px; border-radius: 2px; display: inline-block; }
 .spark i.ok { background: var(--pico-ins-color); }
-.spark i.skip { background: var(--pico-mark-background-color); height: 5px; }
+.spark i.skip { background: var(--pico-mark-background-color); height: 5px;
+  box-shadow: inset 0 0 0 1px var(--pico-muted-color); }
 .spark i.fail { background: var(--pico-del-color); height: 16px; }
 
 /* Table search — right-aligned above the table. Pico pills search

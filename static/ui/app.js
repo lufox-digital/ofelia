@@ -43,7 +43,9 @@ tabButtons.forEach(btn => {
 });
 document.querySelector('.tabs').addEventListener('keydown', (e) => {
   const i = tabButtons.indexOf(e.target);
-  if (i < 0) return;
+  // With Ctrl, Alt or Meta the keys are browser and screen-reader
+  // shortcuts (Alt+ArrowLeft is Back), not tab navigation.
+  if (i < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
   const last = tabButtons.length - 1;
   const next = { ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last }[e.key];
   if (next === undefined) return;
@@ -155,8 +157,9 @@ function statusDot(failed, skipped) {
 
 /* ── Tooltip ── */
 /* Focus that the page puts back by itself (after a rebuild, after a dialog
-   closed) is not the user arriving on the control: showing the bubble then
-   would bring back one the user had dismissed with Escape. */
+   closed) is not the user arriving on the control. The bubble comes back
+   then only for a keyboard user (:focus-visible), and not for the control
+   whose bubble the user dismissed with Escape. */
 let tooltipQuiet = false;
 function focusQuietly(el, opts) {
   tooltipQuiet = true;
@@ -230,9 +233,17 @@ function focusQuietly(el, opts) {
     if (t) show(t);
     else if (anchor) hide();
   });
+  // "job/action" of the control whose bubble Escape dismissed; a rebuild
+  // replaces the node, so the node itself cannot be kept.
+  let dismissed = null;
+  const keyOf = (t) => (t.dataset.job ? t.dataset.job + '/' + t.dataset.action : null);
   document.addEventListener('focusin', (e) => {
-    if (tooltipQuiet) return;
     const t = e.target.closest('[data-custom-tooltip]');
+    if (tooltipQuiet) {
+      if (!t || !e.target.matches(':focus-visible') || (keyOf(t) !== null && keyOf(t) === dismissed)) return;
+    } else {
+      dismissed = null;
+    }
     if (t) show(t);
   });
   document.addEventListener('focusout', hide);
@@ -243,7 +254,9 @@ function focusQuietly(el, opts) {
   // default-prevented, so the history dialog still closes on the same
   // key press rather than needing a second one.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hide();
+    if (e.key !== 'Escape') return;
+    if (anchor) dismissed = keyOf(anchor);
+    hide();
   });
   // Pointer left the window entirely: no further mouseover will fire,
   // so hide explicitly (relatedTarget is null only on window exit).
@@ -642,7 +655,10 @@ function focusJobName(job, scroll) {
   return true;
 }
 function restoreJobsFocus(tbody, f) {
-  if (pendingJobFocus !== null) {
+  const at = document.activeElement;
+  // Only while focus is still where the save left it: a search keystroke
+  // or a sort click during the save's refresh renders too.
+  if (pendingJobFocus !== null && (at === document.body || at?.id === 'btn-jobs')) {
     const found = focusJobName(pendingJobFocus, true);
     // Rendered, or in the data but hidden by the search or the failing
     // filter: either way the wait is over.
@@ -1211,7 +1227,15 @@ const toast = (() => {
   // when the button leaves view, not to <body>.
   let returnTo = null;
   function returnFocus() {
-    (returnTo?.isConnected ? returnTo : document.getElementById('btn-jobs')).focus();
+    if (returnTo?.isConnected) { focusQuietly(returnTo); return; }
+    // A row button the poll rebuilt meanwhile: its successor, if the job is
+    // still there; otherwise the selected tab.
+    if (returnTo?.dataset?.job) {
+      const tbody = document.querySelector('#jobs tbody');
+      const same = jobButtons(tbody, returnTo.dataset.job).find(b => b.dataset.action === returnTo.dataset.action);
+      if (same) { focusQuietly(same); return; }
+    }
+    document.querySelector('.tabs [aria-selected="true"]').focus();
   }
   function hide() {
     clearTimeout(timer);
@@ -1231,6 +1255,19 @@ const toast = (() => {
       returnFocus();
     });
     el.append(text, closeBtn);
+    // Escape dismisses it without moving focus (an open dialog takes the
+    // key for itself), and the toast steps aside from a control it would
+    // hide: it sits fixed over the last rows (SC 2.4.11).
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !el.classList.contains('visible') || document.querySelector('dialog[open]')) return;
+      if (document.activeElement === closeBtn) returnFocus();
+      hide();
+    });
+    document.addEventListener('focusin', (e) => {
+      if (!el.classList.contains('visible') || el.contains(e.target)) return;
+      const a = e.target.getBoundingClientRect(), b = el.getBoundingClientRect();
+      if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) el.classList.toggle('top');
+    });
     // Inside <main> for the landmark structure; fixed positioning places it.
     document.querySelector('main').appendChild(el);
   }
