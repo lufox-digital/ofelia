@@ -418,8 +418,6 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
   pointer-events: none; opacity: 0; }
 #custom-tooltip.visible,
 #notice.visible { opacity: 1; }
-/* A visible toast takes clicks: an error stays until dismissed. */
-#notice.visible { pointer-events: auto; }
 
 /* Tooltip bubble — one element driven by the [data-custom-tooltip]
    delegation in app.js. Fixed positioning (viewport coordinates) keeps
@@ -436,20 +434,21 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
 
 /* Notice toast (bottom-right, created by toast in app.js) */
 #notice { right: 1rem; bottom: 1rem; z-index: var(--z-toast); max-width: 26rem;
+  display: flex; align-items: flex-start; gap: .75rem;
   padding: .6rem .9rem; border-left: 4px solid var(--pico-primary);
   font-size: var(--fs-sm);
   transform: translateY(.5rem);
   /* visibility follows the fade, so a faded-out toast leaves the
      accessibility tree instead of lingering there at opacity 0. */
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
-#notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
+/* A visible toast takes clicks: an error stays until dismissed. */
+#notice.visible { transform: none; visibility: visible; transition-delay: 0s; pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   #notice { transform: none; transition: opacity .2s, visibility 0s linear .2s; }
   #notice.visible { transition-delay: 0s; }
 }
 #notice.success { border-left-color: var(--pico-ins-color); }
 #notice.error { border-left-color: var(--pico-del-color); }
-#notice { display: flex; align-items: flex-start; gap: .75rem; }
 #notice .notice-close { margin: 0 0 0 auto; padding: 0 .4rem; width: auto; font-size: var(--fs-xs);
   background: none; border: var(--border-thin); color: var(--pico-color); box-shadow: none; }
 #notice .notice-close[hidden] { display: none; }
