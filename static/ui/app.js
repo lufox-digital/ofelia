@@ -1232,13 +1232,16 @@ const toast = (() => {
   function stepAside(target) {
     if (!target || target === document.body || el.contains(target)) return;
     const a = target.getBoundingClientRect(), b = el.getBoundingClientRect();
-    // At show() the fade-in still holds the box .5rem (8px) lower than
-    // where it settles.
-    const top = b.top - 8;
-    if (a.left < b.right && b.left < a.right && a.top < b.bottom && top < a.bottom) el.classList.toggle('top');
+    // While it fades in, the box still sits lower by its transform; compare
+    // the place where it settles.
+    const lift = new DOMMatrix(getComputedStyle(el).transform).m42;
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom - lift && b.top - lift < a.bottom) el.classList.toggle('top');
   }
   function returnFocus() {
-    if (returnTo?.isConnected) { focusQuietly(returnTo); return; }
+    // Scroll back to the origin only for a keyboard user; a mouse user may
+    // have scrolled away from it on purpose.
+    const opts = { preventScroll: !closeBtn.matches(':focus-visible') };
+    if (returnTo?.isConnected) { focusQuietly(returnTo, opts); return; }
     // A row button the poll rebuilt meanwhile: its successor, if the job is
     // still there; otherwise the selected tab.
     if (returnTo?.dataset?.job) {
@@ -1246,9 +1249,9 @@ const toast = (() => {
       const same = jobButtons(tbody, returnTo.dataset.job);
       // Pause turns into Resume and back: fall back to the job's name.
       const next = same.find(b => b.dataset.action === returnTo.dataset.action) || same.find(b => b.dataset.action === 'history');
-      if (next) { focusQuietly(next); return; }
+      if (next) { focusQuietly(next, opts); return; }
     }
-    document.querySelector('.tabs [aria-selected="true"]').focus();
+    document.querySelector('.tabs [aria-selected="true"]').focus(opts);
   }
   function hide() {
     clearTimeout(timer);
@@ -1294,6 +1297,8 @@ const toast = (() => {
   function show(message, {kind = 'info', duration} = {}) {
     if (!el) build();
     text.textContent = message;
+    // A new toast starts without the origin of an earlier one.
+    if (!el.classList.contains('visible')) returnTo = null;
     el.className = `visible ${kind}`;
     const sticky = kind === 'error' && duration === undefined;
     if (!sticky && document.activeElement === closeBtn) returnFocus();

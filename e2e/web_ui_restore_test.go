@@ -226,6 +226,115 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("Dismiss forgets the origin of an earlier toast", func(t *testing.T) {
+		// The first toast returns focus to Run; the second is reached from
+		// <body>, so it has no origin and Dismiss falls back to the tab.
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Focus(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.KeyEvent("\r"),
+			chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure again')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').focus()`),
+			chromedp.KeyEvent("\r"),
+		)
+		if err != nil {
+			t.Fatalf("dismiss two toasts: %v", err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](
+			`document.activeElement ? (document.activeElement.dataset.action || document.activeElement.id) : 'none'`))
+		if err != nil {
+			t.Fatalf("read focus: %v", err)
+		}
+		if got != "btn-jobs" {
+			t.Fatalf("focus after the second Dismiss = %q, want the selected tab (the first toast's origin leaked)", got)
+		}
+	})
+
+	t.Run("Dismiss scrolls back to the origin for the keyboard only", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const s = document.createElement('div');
+				s.id = 'e2e-spacer';
+				s.style.height = '4000px';
+				document.body.append(s);
+			})()`),
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 2000)`),
+			chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
+		)
+		if err != nil {
+			t.Fatalf("dismiss with the mouse: %v", err)
+		}
+		y, err := chromedp.Run(ctx, chromedp.Evaluate[float64](`window.scrollY`))
+		if err != nil {
+			t.Fatalf("read scroll: %v", err)
+		}
+		if y != 2000 {
+			t.Errorf("scrollY after a mouse Dismiss = %v, want 2000 (the page jumped back to the row)", y)
+		}
+		// A keyboard user is taken back to the row.
+		err = chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 2000)`),
+			chromedp.Focus(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.KeyEvent("\r"),
+		)
+		if err != nil {
+			t.Fatalf("dismiss with the keyboard: %v", err)
+		}
+		y, err = chromedp.Run(ctx, chromedp.Evaluate[float64](`window.scrollY`))
+		if err != nil {
+			t.Fatalf("read scroll: %v", err)
+		}
+		_ = chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`document.getElementById('e2e-spacer').remove(); window.scrollTo(0, 0)`))
+		if y >= 2000 {
+			t.Errorf("scrollY after a keyboard Dismiss = %v, want the row scrolled into view", y)
+		}
+	})
+
+	t.Run("a settled toast stays put for a control just above it", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.Sleep(400*time.Millisecond), // the fade-in settles
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const n = document.getElementById('notice');
+				n.classList.remove('top');
+				const r = n.getBoundingClientRect();
+				const b = document.createElement('button');
+				b.id = 'e2e-above';
+				b.textContent = 'above';
+				b.style.cssText = 'position:fixed;width:auto;height:20px;padding:0;left:' + (r.left + 10) + 'px;top:' + (r.top - 25) + 'px';
+				document.body.append(b);
+			})()`),
+			chromedp.Focus(chromedp.CSS(`#e2e-above`)),
+		)
+		if err != nil {
+			t.Fatalf("focus a control above the toast: %v", err)
+		}
+		moved, err := chromedp.Run(ctx, chromedp.Evaluate[bool](
+			`document.getElementById('notice').classList.contains('top')`))
+		if err != nil {
+			t.Fatalf("read the toast: %v", err)
+		}
+		_ = chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+			document.getElementById('e2e-above').remove();
+			document.querySelector('#notice .notice-close').click();
+		})()`))
+		if moved {
+			t.Fatalf("the toast moved to the top for a control 5px above it that it does not cover")
+		}
+	})
+
 	t.Run("toast moves off a control it would hide", func(t *testing.T) {
 		// A control placed where the toast sits, as the last table row's
 		// buttons are when the table fills the viewport.
