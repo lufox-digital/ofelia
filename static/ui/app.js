@@ -23,14 +23,33 @@ function storePref(key, value) {
 }
 
 /* ── Tabs ── */
-document.querySelectorAll('.tabs button').forEach(btn => {
+/* ARIA tablist pattern: only the selected tab is in the Tab order
+   (roving tabindex); Left/Right move between tabs and Home/End jump to
+   the ends, selecting the tab they land on. */
+const tabButtons = Array.from(document.querySelectorAll('.tabs button'));
+tabButtons.forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tabs button').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected','false'); });
+    tabButtons.forEach(b => {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+      b.tabIndex = -1;
+    });
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
     btn.setAttribute('aria-selected','true');
+    btn.tabIndex = 0;
     document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
   });
+});
+document.querySelector('.tabs').addEventListener('keydown', (e) => {
+  const i = tabButtons.indexOf(e.target);
+  if (i < 0) return;
+  const last = tabButtons.length - 1;
+  const next = { ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  tabButtons[next].click();
+  tabButtons[next].focus();
 });
 
 function switchTab(name) {
@@ -116,11 +135,17 @@ function escapeHtml(str) {
 }
 
 /* Every status dot goes through this one helper so a markup change
-   (class, attribute, aria) lands everywhere at once. */
+   (class, attribute, aria) lands everywhere at once. The dot is a
+   picture of the state; the state's word sits next to it as text that
+   only assistive technology reads (WCAG 1.1.1, 1.4.1), because the
+   tooltip on a span that cannot take focus reaches neither keyboard nor
+   screen-reader users. */
 function dotSpan(state, tip) {
   // tip is escaped here (not at call sites) so a future caller passing
   // server-derived text cannot become an injection point.
-  return `<span class="dot dot-${state}" data-custom-tooltip="${escapeHtml(tip)}"></span>`;
+  const eTip = escapeHtml(tip);
+  return `<span class="dot dot-${state}" aria-hidden="true" data-custom-tooltip="${eTip}"></span>` +
+    `<span class="visually-hidden">${eTip}</span>`;
 }
 function statusDot(failed, skipped) {
   if (failed) return dotSpan('fail', 'Failed');
@@ -142,8 +167,11 @@ function statusDot(failed, skipped) {
   // role + aria-describedby (set on the anchor while the bubble is up)
   // is what makes the text reachable at all: the reason an edit or
   // delete button is inert ("Managed by the INI config") lived only in
-  // data-custom-tooltip, which no screen reader reads.
+  // data-custom-tooltip, which no screen reader reads. Hidden while no
+  // bubble shows: an empty, nameless role="tooltip" in the tree is an
+  // error of its own (axe aria-tooltip-name).
   el.setAttribute('role', 'tooltip');
+  el.hidden = true;
   document.body.appendChild(el);
   let anchor = null;
 
@@ -157,9 +185,13 @@ function statusDot(failed, skipped) {
     // observe() again for the same node is a spec-guaranteed no-op
     // (the existing registration is reused), so no guard is needed.
     orphanWatch.observe(document.body, { childList: true, subtree: true });
-    const host = target.closest('dialog[open]') || document.body;
+    // Outside a dialog the bubble lives in <main>, so it sits inside a
+    // landmark like the rest of the content (position: fixed makes the
+    // parent irrelevant for placement).
+    const host = target.closest('dialog[open]') || document.querySelector('main');
     if (el.parentElement !== host) host.appendChild(el);
     el.textContent = target.dataset.customTooltip;
+    el.hidden = false;
     el.classList.add('visible');
     const r = target.getBoundingClientRect();
     el.style.left = '0px';
@@ -177,6 +209,7 @@ function statusDot(failed, skipped) {
     if (anchor) anchor.removeAttribute('aria-describedby');
     anchor = null;
     el.classList.remove('visible');
+    el.hidden = true;
     orphanWatch.disconnect();
   }
   // The 5s poll rebuilds table rows via innerHTML; if that destroys the
@@ -293,6 +326,9 @@ function applyTheme(t) {
     document.documentElement.dataset.theme = t;
   }
   themeBtn.textContent = themeText[t];
+  // The accessible name contains the visible word (WCAG 2.5.3), so a
+  // speech user saying "click Light" reaches the button.
+  themeBtn.setAttribute('aria-label', 'Theme: ' + themeText[t]);
   themeBtn.dataset.customTooltip = 'Theme: ' + themeText[t];
 }
 themeBtn.addEventListener('click', () => {
@@ -329,6 +365,7 @@ function applyDensity(d) {
   document.body.classList.toggle('compact', effective === 'compact');
   document.documentElement.classList.remove('compact-early');
   densityBtn.textContent = densityText[d];
+  densityBtn.setAttribute('aria-label', 'Density: ' + densityText[d]);
   densityBtn.dataset.customTooltip = 'Density: ' + densityText[d] + (d === 'auto' ? ' (' + effective + ')' : '');
 }
 densityBtn.addEventListener('click', () => {
@@ -438,10 +475,15 @@ function originTooltip(origin, configOwned) {
   return `Created via the ${origin === 'web' ? 'web UI' : 'API'}`;
 }
 
-/* The show/hide control for a run's output subrow. */
-function outputToggle(key, isOpen) {
-  const label = isOpen ? 'hide' : 'view';
-  return `<button type="button" class="toggle-output" data-action="toggle-output" data-key="${key}">${label}</button>`;
+/* The show/hide control for a run's output subrow. The visible word
+   stays short; the hidden rest of the name says which run it belongs to,
+   and aria-expanded/aria-controls expose the state and the subrow it
+   opens. when is already escaped by the caller. */
+function outputToggle(key, isOpen, subrowId, when) {
+  return `<button type="button" class="toggle-output" data-action="toggle-output" data-key="${key}"` +
+    ` aria-expanded="${isOpen}" aria-controls="${subrowId}">` +
+    `<span class="toggle-label">${isOpen ? 'hide' : 'view'}</span>` +
+    `<span class="visually-hidden"> output of run ${when}</span></button>`;
 }
 
 /* ── Jobs table (merged: active + disabled) ── */
@@ -558,13 +600,68 @@ function setJobs(active, disabled) {
     ...disabled.map(j => ({...j, _disabled: true}))
   ];
   document.getElementById('badgeJobs').textContent = jobsCache.length;
-  document.getElementById('jobCount').textContent = `${active.length} active` + (disabled.length ? ` · ${disabled.length} disabled` : '');
+  document.getElementById('jobCount').textContent = `${active.length} active` + (disabled.length ? ` · ${disabled.length} paused` : '');
   renderJobs();
+}
+
+/* Keyboard focus inside the jobs table survives the rebuild below. The
+   5s poll replaces every row whenever the data changed (any job that
+   runs), and focus on a removed node falls back to <body>: a keyboard
+   user lost their place every few seconds, and after a delete or a
+   closed history dialog focus had nowhere to go. The focused control is
+   remembered by job name and action (data attributes, never an
+   interpolated selector) and by row index, so a vanished job hands
+   focus to the row that took its place. */
+let pendingJobFocus = null; // job name to focus once its row exists (after create/update)
+function captureJobsFocus(tbody) {
+  const a = document.activeElement;
+  if (!a || !tbody.contains(a)) return null;
+  const btn = a.closest('button[data-job]');
+  if (!btn) return null;
+  const tr = btn.closest('tr');
+  return { job: btn.dataset.job, action: btn.dataset.action, index: Array.prototype.indexOf.call(tbody.rows, tr) };
+}
+function jobButtons(tbody, job) {
+  return Array.from(tbody.querySelectorAll('button[data-job]')).filter(b => b.dataset.job === job);
+}
+function focusJobName(job, scroll) {
+  const tbody = document.querySelector('#jobs tbody');
+  const btn = jobButtons(tbody, job).find(b => b.dataset.action === 'history');
+  if (!btn) return false;
+  btn.focus({ preventScroll: !scroll });
+  if (scroll) btn.closest('tr').scrollIntoView({ block: 'nearest' });
+  return true;
+}
+function restoreJobsFocus(tbody, f) {
+  if (pendingJobFocus !== null) {
+    const found = focusJobName(pendingJobFocus, true);
+    // Rendered, or in the data but hidden by the search or the failing
+    // filter: either way the wait is over.
+    if (found || jobByName(pendingJobFocus)) pendingJobFocus = null;
+    if (found) return;
+  }
+  if (!f) return;
+  const same = jobButtons(tbody, f.job);
+  if (same.length) {
+    // Pause turns into Resume and back: fall back to the job's name.
+    (same.find(b => b.dataset.action === f.action) || same.find(b => b.dataset.action === 'history') || same[0])
+      .focus({ preventScroll: true });
+    return;
+  }
+  const rows = Array.from(tbody.rows).filter(r => r.dataset.jobName);
+  if (rows.length === 0) { document.getElementById('btn-jobs').focus(); return; }
+  rows[Math.min(f.index, rows.length - 1)].querySelector('button.job-name')?.focus({ preventScroll: true });
 }
 
 function renderJobs() {
   if (jobsCache === null) return;
   const tbody = document.querySelector('#jobs tbody');
+  const focus = captureJobsFocus(tbody);
+  renderJobRows(tbody);
+  restoreJobsFocus(tbody, focus);
+}
+
+function renderJobRows(tbody) {
   tbody.innerHTML = '';
 
   if (jobsCache.length === 0) {
@@ -624,7 +721,7 @@ function renderJobs() {
 /* Status dot. Running beats disabled beats the last run's outcome. */
 function jobStatusDot(j) {
   if (j.running) return dotSpan('running', 'Running now');
-  if (j._disabled) return dotSpan('disabled', 'Disabled');
+  if (j._disabled) return dotSpan('disabled', 'Paused');
   if (j.lastRun) return statusDot(j.lastRun.failed, j.lastRun.skipped);
   return dotSpan('none', 'Never run');
 }
@@ -648,17 +745,33 @@ function lastRunCells(j) {
 function jobNameCell(j, eName, configOwned) {
   const originTitle = originTooltip(j.origin, configOwned);
   const tooltipAttr = originTitle ? ` data-custom-tooltip="${escapeHtml(originTitle)}"` : '';
-  const nameText = j._disabled ? `<s class="disabled-text">${eName}</s>` : eName;
-  return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>${nameText}</button>`;
+  if (!j._disabled) {
+    return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>${eName}</button>`;
+  }
+  // Paused: strikethrough plus a text badge, so the state is not carried
+  // by styling alone.
+  return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>` +
+    `<s class="disabled-text">${eName}</s></button><span class="state-badge">Paused</span>`;
 }
 
-/* Result sparkline: one square per recent run, oldest first. */
+/* Result sparkline: one bar per recent run, oldest first. The bars are
+   one image to assistive technology, named with the counts the colours
+   and heights show. */
 function sparkCell(j) {
-  const spark = (j.recentRuns || []).map(r => {
+  const runs = j.recentRuns || [];
+  if (runs.length === 0) return '';
+  const counts = { ok: 0, failed: 0, skipped: 0 };
+  const spark = runs.map(r => {
     const state = runState(r);
+    counts[state]++;
     return `<i class="${SPARK_CLASS[state]}" data-custom-tooltip="${escapeHtml(formatTime(r.date))} · ${state}"></i>`;
   }).join('');
-  return spark ? `<span class="spark">${spark}</span>` : '';
+  return `<span class="spark" role="img" aria-label="${sparkLabel(runs.length, counts)}">${spark}</span>`;
+}
+function sparkLabel(total, counts) {
+  const parts = [`${counts.ok} succeeded`, `${counts.failed} failed`];
+  if (counts.skipped) parts.push(`${counts.skipped} skipped`);
+  return `Last ${total} ${total === 1 ? 'run' : 'runs'}: ${parts.join(', ')}`;
 }
 
 /* Last / avg / max over the recent completed runs (skipped excluded) — a
@@ -686,11 +799,11 @@ function actionsCell(j, eName, configOwned) {
     ` data-custom-tooltip="${escapeHtml(inert ? ownedTitle : label)}"` +
     (inert ? ' aria-disabled="true"' : '') + `>${icon}</button>`;
   const buttons = j._disabled
-    ? [btn('enable', 'Enable', ICONS.enable, false),
+    ? [btn('enable', 'Resume', ICONS.enable, false),
        btn('edit', 'Edit', ICONS.edit, configOwned)]
     : [btn('run', 'Run', ICONS.run, false),
        btn('edit', 'Edit', ICONS.edit, configOwned),
-       btn('disable', 'Disable', ICONS.pause, false),
+       btn('disable', 'Pause', ICONS.pause, false),
        btn('delete', 'Delete', ICONS.trash, configOwned)];
   return `<div class="actions">${buttons.join('')}</div>`;
 }
@@ -855,7 +968,7 @@ function renderHistory() {
     return;
   }
   const frag = document.createDocumentFragment();
-  historySort.apply(historyCache).forEach(e => {
+  historySort.apply(historyCache).forEach((e, i) => {
     const row = document.createElement('tr');
     const dot = statusDot(e.failed, e.skipped);
     const err = escapeHtml(e.error || '');
@@ -864,9 +977,11 @@ function renderHistory() {
     const hasOut = stdout || stderr;
     const key = escapeHtml(String(e.date));
     const isOpen = openOutputs.has(String(e.date));
-    const output = hasOut ? outputToggle(key, isOpen) : '';
+    const when = escapeHtml(formatTime(e.date));
+    const subrowId = `history-output-${i}`;
+    const output = hasOut ? outputToggle(key, isOpen, subrowId, when) : '';
     if (isOpen) row.classList.add('selected');
-    row.innerHTML = `<td>${dot}</td><td>${escapeHtml(formatTime(e.date))}</td><td>${formatDuration(e.duration)}</td>` +
+    row.innerHTML = `<td>${dot}</td><td>${when}</td><td>${formatDuration(e.duration)}</td>` +
       `<td class="wrap">${err}</td><td>${output}</td>`;
     frag.appendChild(row);
     // Output lives in a full-width subrow so expanding it never changes the
@@ -879,6 +994,7 @@ function renderHistory() {
     const stderrBlock = stderr ? `<pre class="stderr">${stderr}</pre>` : '';
     const sub = document.createElement('tr');
     sub.className = 'output-row' + (isOpen ? ' open' : '');
+    sub.id = subrowId;
     sub.dataset.key = String(e.date);
     // Empty first cell keeps the output aligned with the Date column.
     sub.innerHTML = `<td></td><td colspan="4">${stdoutBlock}${stderrBlock}</td>`;
@@ -938,7 +1054,8 @@ document.querySelector('#history tbody').addEventListener('click', (e) => {
   if (!sub?.classList.contains('output-row')) return;
   const open = sub.classList.toggle('open');
   row.classList.toggle('selected', open);
-  btn.textContent = open ? 'hide' : 'view';
+  btn.querySelector('.toggle-label').textContent = open ? 'hide' : 'view';
+  btn.setAttribute('aria-expanded', String(open));
 });
 
 function closeHistory() {
@@ -950,6 +1067,7 @@ function closeHistory() {
    event, so the state cleanup lives there once. */
 const historyModal = document.getElementById('historyModal');
 historyModal.addEventListener('close', () => {
+  const closedJob = selectedJob;
   selectedJob = null;
   // Release the run payloads: a chatty job's history holds megabytes of
   // stdout/stderr, and reopening always refetches — keeping the cache
@@ -977,6 +1095,12 @@ historyModal.addEventListener('close', () => {
   historyTbody.innerHTML = '';
   delete historyTbody.dataset.job;
   document.querySelectorAll('#jobs tbody tr').forEach(r => r.classList.remove('selected'));
+  // The browser returns focus to the element that opened the dialog, but
+  // the poll has usually rebuilt the rows by now, so that button is gone
+  // and focus would land on <body>. Hand it to the job's current name
+  // button instead (also when the dialog was opened by a mouse click on
+  // the row), or to the Jobs tab when the job left the table meanwhile.
+  if (closedJob !== null && !focusJobName(closedJob, false)) document.getElementById('btn-jobs').focus();
 });
 historyModal.addEventListener('click', (e) => {
   // A click on the dialog element itself is the backdrop; clicks inside
@@ -1059,21 +1183,59 @@ function renderConfigTable(cfg) {
 /* ── Toast ── */
 /* Reusable bottom-right notice: toast.success(msg), toast.error(msg),
    toast.info(msg), or toast.show(msg, {kind, duration}). One element,
-   the latest message wins; errors stay visible longer by default. */
+   the latest message wins. Success and info fade after a few seconds;
+   an error stays until it is dismissed or replaced, so nobody has to
+   read it against a timer. The message is also written to one of the
+   two live regions in layout.html (polite status, assertive alert):
+   those exist from page load, which is what makes screen readers
+   announce a change in them (WCAG 4.1.3). */
 const toast = (() => {
+  const liveStatus = document.getElementById('liveStatus');
+  const liveAlert = document.getElementById('liveAlert');
   let el = null;
+  let text = null;
+  let closeBtn = null;
   let timer = null;
-  function show(message, {kind = 'info', duration} = {}) {
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'notice';
-      document.body.appendChild(el);
-    }
-    el.textContent = message;
-    el.className = `visible ${kind}`;
+  function hide() {
     clearTimeout(timer);
-    timer = setTimeout(() => el.classList.remove('visible'),
-      duration ?? (kind === 'error' ? 6000 : 3500));
+    el?.classList.remove('visible');
+  }
+  function build() {
+    el = document.createElement('div');
+    el.id = 'notice';
+    text = document.createElement('span');
+    closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'notice-close';
+    closeBtn.textContent = 'Dismiss';
+    // Dismissing removes the button from view, so focus goes back to
+    // where it was before the user moved to the toast, not to <body>.
+    let returnTo = null;
+    closeBtn.addEventListener('focus', (e) => { returnTo = e.relatedTarget; });
+    closeBtn.addEventListener('click', () => {
+      hide();
+      (returnTo?.isConnected ? returnTo : document.getElementById('btn-jobs')).focus();
+    });
+    el.append(text, closeBtn);
+    // Inside <main> for the landmark structure; fixed positioning places it.
+    document.querySelector('main').appendChild(el);
+  }
+  function announce(region, message) {
+    // Emptied first and refilled on the next task, so the same message
+    // twice in a row is announced twice.
+    liveStatus.textContent = '';
+    liveAlert.textContent = '';
+    setTimeout(() => { region.textContent = message; }, 50);
+  }
+  function show(message, {kind = 'info', duration} = {}) {
+    if (!el) build();
+    text.textContent = message;
+    el.className = `visible ${kind}`;
+    const sticky = kind === 'error' && duration === undefined;
+    closeBtn.hidden = !sticky;
+    announce(kind === 'error' ? liveAlert : liveStatus, message);
+    clearTimeout(timer);
+    if (!sticky) timer = setTimeout(hide, duration ?? 3500);
   }
   return {
     show,
@@ -1102,6 +1264,11 @@ function showLogin(message) {
   if (!loginDialog.open) {
     loginDialog.showModal();
     loginForm.username.focus();
+  } else if (message) {
+    // A failed attempt in the open dialog: the password is what to fix
+    // next, and the submit button that had focus was disabled meanwhile.
+    loginForm.password.focus();
+    loginForm.password.select();
   }
 }
 // Esc must not dismiss the dialog: behind it every API request fails.
@@ -1287,6 +1454,10 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   editing = null;
   resetForm();
   switchTab('jobs');
+  // The submit button is hidden with its tab: focus goes to the Jobs tab
+  // now and to the job's row once the refresh has rendered it.
+  document.getElementById('btn-jobs').focus();
+  pendingJobFocus = name;
   void refresh();
 });
 
@@ -1339,6 +1510,9 @@ function editJob(name) {
   updateFormChrome();
   updateTypeFields();
   switchTab('form');
+  // The name is read-only while editing; the schedule is the first field
+  // an edit changes.
+  document.getElementById('jobSchedule').focus();
 }
 
 function resetForm() {

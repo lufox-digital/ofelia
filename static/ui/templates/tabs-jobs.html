@@ -1,5 +1,6 @@
 <!-- JOBS TAB -->
 <div id="tab-jobs" class="tab-panel active" role="tabpanel" aria-labelledby="btn-jobs">
+  <h2 class="visually-hidden">Jobs</h2>
   <div class="stats" aria-label="Job statistics">
     <div class="stat-card" id="statActive">
       <strong class="stat-value">–</strong>
@@ -21,7 +22,7 @@
     <table id="jobs" class="striped">
       <thead>
         <tr>
-          <th scope="col"></th>
+          <th scope="col"><span class="visually-hidden">Status</span></th>
           <th scope="col" data-sort="name" aria-sort="none"><button type="button" class="th-sort">Name</button></th>
           <th scope="col" data-sort="schedule" aria-sort="none"><button type="button" class="th-sort">Schedule</button></th>
           <th scope="col" data-sort="command" aria-sort="none"><button type="button" class="th-sort">Command</button></th>
@@ -34,17 +35,17 @@
       <tbody></tbody>
     </table>
   </div>
-  <dialog id="historyModal">
+  <dialog id="historyModal" aria-labelledby="historyTitle">
     <article>
       <header>
         <button class="close-btn" id="closeHistoryBtn" aria-label="Close history" data-custom-tooltip="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="6" y1="18" x2="18" y2="6"/></svg></button>
-        <h2>History: <span id="historyJob"></span></h2>
+        <h2 id="historyTitle">History: <span id="historyJob"></span></h2>
       </header>
       <div class="overflow-auto">
         <table id="history" class="striped">
           <thead>
             <tr>
-              <th scope="col"></th>
+              <th scope="col"><span class="visually-hidden">Result</span></th>
               <th scope="col" data-sort="date" aria-sort="none"><button type="button" class="th-sort">Date</button></th>
               <th scope="col" data-sort="duration" aria-sort="none"><button type="button" class="th-sort">Duration</button></th>
               <th scope="col" data-sort="error" aria-sort="none"><button type="button" class="th-sort">Error</button></th>

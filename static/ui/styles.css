@@ -141,7 +141,11 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
   --pico-primary-hover-background: var(--brand-fill-hover);
   --pico-primary-hover-border: var(--brand-fill-hover);
   --pico-primary-underline: color-mix(in srgb, var(--brand) 50%, transparent);
-  --pico-primary-focus: color-mix(in srgb, var(--brand) 35%, transparent);
+  /* Focus is the brand outline below (2px, offset 3px), not Pico's
+     35%-alpha box-shadow glow, which reached only ~1.7:1 on the page. */
+  --pico-primary-focus: transparent;
+  --pico-form-element-focus-color: transparent;
+  --lx-focus-ring: var(--brand);
   --pico-primary-inverse: #fff;
   /* Pico's own stripe color is ~4% alpha — invisible on the anthracite
      dark background. 6% of the contrast color reads in both themes and
@@ -151,6 +155,10 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
      --pico-background-color inside every button as the button fill, so a
      descendant that wants the page colour reads this alias instead. */
   --page-surface: var(--pico-background-color);
+  /* The page text colour, resolved here for the same reason: inside a
+     button Pico's --pico-color is the button's text colour (white on the
+     primary fill), so ghost buttons that read as page text use this. */
+  --page-ink: var(--pico-color);
 }
 
 /* Light surfaces: Lufox beige page, white cards, ink text. The same
@@ -170,6 +178,9 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
   --pico-h5-color: var(--lx-ink);
   --pico-h6-color: var(--lx-ink);
   --pico-muted-border-color: var(--lx-line);
+  /* Input borders are the boundary of a control (WCAG 1.4.11, 3:1);
+     Pico's #CFD5E2 reached 1.33:1. ink-subtle: 6.0:1 on white. */
+  --pico-form-element-border-color: var(--lx-ink-subtle);
   --pico-form-element-background-color: var(--lx-surface-000);
   --pico-dropdown-background-color: var(--lx-surface-000);
 }
@@ -197,7 +208,7 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
   /* Form elements and dropdowns follow the card/section shades — Pico's
      own dark values carry a blue cast. */
   --pico-form-element-background-color: var(--pico-card-sectioning-background-color);
-  --pico-form-element-border-color: var(--pico-border-color);
+  --pico-form-element-border-color: var(--lx-dark-ink-subtle);
   --pico-dropdown-background-color: var(--pico-card-background-color);
   --brand: var(--lx-brand-blue-light);
   --brand-hover: color-mix(in srgb, var(--brand) 85%, var(--lx-dark-ink));
@@ -222,7 +233,7 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
     --pico-border-color: var(--lx-dark-line);
     --pico-muted-border-color: var(--lx-dark-line);
     --pico-form-element-background-color: var(--pico-card-sectioning-background-color);
-    --pico-form-element-border-color: var(--pico-border-color);
+    --pico-form-element-border-color: var(--lx-dark-ink-subtle);
     --pico-dropdown-background-color: var(--pico-card-background-color);
     --brand: var(--lx-brand-blue-light);
     --brand-hover: color-mix(in srgb, var(--brand) 85%, var(--lx-dark-ink));
@@ -257,14 +268,20 @@ td.wrap { white-space: normal; word-break: break-all; }
 .th-sort,
 #historyModal .close-btn { background: none; border: none; margin: 0;
   cursor: pointer; box-shadow: none; width: auto; }
-/* box-shadow: none above (and on the other ghost buttons) also kills
-   Pico's focus ring, which is box-shadow-based — replace it with an
-   outline so keyboard focus stays visible. */
-.tabs button:focus-visible,
-.job-name:focus-visible,
-.th-sort:focus-visible,
-#historyModal .close-btn:focus-visible,
-#history .toggle-output:focus-visible { outline: 2px solid var(--pico-primary); outline-offset: 3px; }
+/* One focus indicator for every focusable element: the brand ring, a
+   2px outline 3px off the element (Lufox --lx-focus-ring: brand blue on
+   light surfaces, brand-blue-light on dark ones). Pico's own ring is a
+   box-shadow that several components reset with box-shadow: none, and
+   its 35% tint was too faint anyway, so its tokens are transparent and
+   this outline is the only ring. :where() keeps the specificity at
+   zero, so a surface with its own ring colour (the footer) overrides. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--lx-focus-ring); outline-offset: 3px; }
+
+/* Text that only assistive technology reads: the status words next to
+   the coloured dots, and the headings of the tab panels. */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* Tabs — live inside the nav bar, between brand and controls */
 .tabs { display: flex; gap: 0; align-self: stretch; align-items: stretch; }
@@ -306,14 +323,22 @@ td.wrap { white-space: normal; word-break: break-all; }
 .dot { display: inline-block; width: var(--dot-size); height: var(--dot-size);
   border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 .dot-ok { background: var(--pico-ins-color); }
-.dot-fail { background: var(--pico-del-color); }
+/* Failed differs from success in shape as well as hue (WCAG 1.4.1). */
+.dot-fail { background: var(--pico-del-color); border-radius: 2px; }
 .dot-skip { background: var(--pico-mark-background-color); }
 .dot-none { background: var(--pico-muted-color); }
 .dot-disabled { background: var(--pico-muted-color); opacity: .5; }
 .dot-running { background: var(--pico-primary); animation: dot-pulse 1.2s ease-in-out infinite; }
 @keyframes dot-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .dot-running { animation: none; } }
-.disabled-text { opacity: .5; }
+/* Paused jobs: strikethrough plus a "Paused" badge, in full ink. No
+   opacity: the name is still a working button, and at 50% it fell to
+   about 2:1 (WCAG 1.4.3). */
+.disabled-text { color: inherit; }
+.state-badge { display: inline-block; margin-left: .4rem; padding: 0 .35rem;
+  border: var(--border-thin); border-radius: var(--pico-border-radius);
+  font-size: var(--fs-2xs); line-height: 1.5; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--pico-muted-color); vertical-align: middle; }
 
 /* Form */
 .form-card { max-width: 42rem; }
@@ -367,7 +392,9 @@ td.wrap { white-space: normal; word-break: break-all; }
 #history .toggle-output { margin: 0; padding: .15rem .5rem; font-size: var(--fs-xs); line-height: 1.2; width: auto;
   background: none; color: var(--pico-muted-color); box-shadow: none;
   border: var(--border-faint); }
-#history .toggle-output:hover { border-color: var(--pico-primary); color: var(--pico-primary); }
+/* Hover marks the border only: brand-blue text on the highlighted row
+   behind an open output reached 3.76:1. */
+#history .toggle-output:hover { border-color: var(--pico-primary); color: var(--page-ink); }
 tr.output-row { display: none; }
 tr.output-row.open { display: table-row; }
 /* A run row with its output open reads as ONE unit with the subrow
@@ -391,6 +418,8 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
   pointer-events: none; opacity: 0; }
 #custom-tooltip.visible,
 #notice.visible { opacity: 1; }
+/* A visible toast takes clicks: an error stays until dismissed. */
+#notice.visible { pointer-events: auto; }
 
 /* Tooltip bubble — one element driven by the [data-custom-tooltip]
    delegation in app.js. Fixed positioning (viewport coordinates) keeps
@@ -409,10 +438,21 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
 #notice { right: 1rem; bottom: 1rem; z-index: var(--z-toast); max-width: 26rem;
   padding: .6rem .9rem; border-left: 4px solid var(--pico-primary);
   font-size: var(--fs-sm);
-  transform: translateY(.5rem); transition: opacity .2s, transform .2s; }
-#notice.visible { transform: none; }
+  transform: translateY(.5rem);
+  /* visibility follows the fade, so a faded-out toast leaves the
+     accessibility tree instead of lingering there at opacity 0. */
+  visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
+#notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) {
+  #notice { transform: none; transition: opacity .2s, visibility 0s linear .2s; }
+  #notice.visible { transition-delay: 0s; }
+}
 #notice.success { border-left-color: var(--pico-ins-color); }
 #notice.error { border-left-color: var(--pico-del-color); }
+#notice { display: flex; align-items: flex-start; gap: .75rem; }
+#notice .notice-close { margin: 0 0 0 auto; padding: 0 .4rem; width: auto; font-size: var(--fs-xs);
+  background: none; border: var(--border-thin); color: var(--pico-color); box-shadow: none; }
+#notice .notice-close[hidden] { display: none; }
 
 /* Striping — Pico's .striped paints the CELLS (td/th) of odd rows, so
    every row-state rule below targets td as well; a tr background would
@@ -471,11 +511,15 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 .dur-cell .dur-line small { width: 2rem; }
 
 /* Result sparkline — one square per recent run, oldest first */
-.spark { display: inline-flex; gap: 2px; align-items: center; }
-.spark i { width: 5px; height: 16px; border-radius: 2px; display: inline-block; }
-.spark i.ok { background: var(--pico-ins-color); opacity: .55; }
-.spark i.skip { background: var(--pico-mark-background-color); }
-.spark i.fail { background: var(--pico-del-color); }
+/* Bars sit on a common baseline and differ in height as well as hue:
+   a failed run is the tall bar, a skipped one the short one (WCAG
+   1.4.1). Full colour, no opacity: the bars are graphics that carry
+   information and need 3:1 (WCAG 1.4.11). */
+.spark { display: inline-flex; gap: 2px; align-items: flex-end; height: 16px; }
+.spark i { width: 5px; height: 10px; border-radius: 2px; display: inline-block; }
+.spark i.ok { background: var(--pico-ins-color); }
+.spark i.skip { background: var(--pico-mark-background-color); height: 5px; }
+.spark i.fail { background: var(--pico-del-color); height: 16px; }
 
 /* Table search — right-aligned above the table. Pico pills search
    inputs by redefining --pico-border-radius:5rem on [type=search],
@@ -519,9 +563,14 @@ th[data-sort].sort-desc::after { opacity: 1; background-color: var(--pico-primar
    .selected on it), share the same highlight — one rule so they never drift. */
 #jobs tbody tr:hover td,
 #jobs tbody tr.selected td { background-color: var(--row-hover); }
-.job-name { padding: 0; color: var(--pico-primary); font-size: inherit; line-height: inherit;
-  text-align: left; }
-.job-name:hover { text-decoration: underline; color: var(--pico-primary-hover); }
+/* The name is set in ink with a brand-blue underline. Brand-blue text
+   reached only 4.14:1 on the light theme's striped rows (WCAG 1.4.3);
+   ink keeps 13:1 or more on every row state (plain, striped, hover,
+   selected), and the underline marks it as the link to the history. */
+.job-name { padding: 0; color: var(--page-ink); font-size: inherit; line-height: inherit;
+  text-align: left; text-decoration: underline; text-decoration-color: var(--pico-primary);
+  text-underline-offset: 3px; }
+.job-name:hover { text-decoration-thickness: 2px; }
 .job-name s { color: inherit; }
 
 /* Empty state */
@@ -529,7 +578,6 @@ th[data-sort].sort-desc::after { opacity: 1; background-color: var(--pico-primar
 
 /* Lufox display face for headings, the product name, tabs and stat values. */
 h1, h2, h3, h4, h5, h6,
-.brand strong,
 .tabs button,
 .stat-card .stat-value { font-family: var(--lx-font-display); }
 
@@ -538,7 +586,7 @@ h1, h2, h3, h4, h5, h6,
    the one matching the active theme (a <picture> media query would only
    follow the system setting, not the theme toggle). */
 .brand { display: flex; align-items: center; gap: .3rem; }
-.brand strong { font-size: 1.1rem; }
+.brand h1 { font-size: 1.1rem; font-weight: 700; margin: 0; line-height: inherit; }
 .brand small { display: inline-flex; align-items: center; gap: .3rem;
   font-size: var(--fs-2xs); color: var(--pico-muted-color); }
 .brand-logo { display: block; height: 24px; width: auto; }
@@ -604,7 +652,7 @@ body.compact #history .toggle-output { font-size: var(--fs-2xs); padding: .1rem 
 body.compact tr.output-row td { white-space: normal; }
 body.compact tr.output-row pre { font-size: var(--fs-2xs); max-height: 12rem; }
 body.compact .empty { font-size: var(--fs-sm); }
-body.compact .brand strong { font-size: 1rem; }
+body.compact .brand h1 { font-size: 1rem; }
 body.compact .brand small { font-size: var(--fs-2xs); }
 body.compact .nav-controls { gap: .4rem; }
 body.compact .nav-controls select { padding: .2rem 1.8rem .2rem .4rem; font-size: var(--fs-xs); height: auto; }
