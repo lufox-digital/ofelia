@@ -21,8 +21,8 @@ import (
 //     (Pico's button rule turned it white on the white card); the error text
 //     can be selected, while a transient toast lets clicks through to the
 //     rows beneath it;
-//   - Escape dismisses the error toast without moving focus, and the toast
-//     moves away from a control it would hide (SC 2.4.11);
+//   - Dismiss leaves focus alone when the click did not focus it, and the
+//     toast moves away from a control it would hide (SC 2.4.11);
 //   - a tooltip shown to a keyboard user comes back when the poll rebuilds
 //     the row and focus is put back on the new button, and one dismissed
 //     with Escape stays dismissed (SC 1.4.13);
@@ -67,6 +67,10 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate("http://"+addr+"/"),
 		chromedp.WaitVisible(chromedp.CSS(runBtn)),
+		// Input events give the page window focus; without it DOM focus
+		// moves activeElement but fires no focusin, which the toast and
+		// the tooltip listen to.
+		chromedp.Click(chromedp.CSS(`#jobSearch`)),
 	); err != nil {
 		t.Fatalf("load the UI: %v", err)
 	}
@@ -177,28 +181,6 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		}
 	})
 
-	t.Run("Escape dismisses the error toast and keeps focus", func(t *testing.T) {
-		err := chromedp.Do(ctx,
-			chromedp.Focus(chromedp.CSS(runBtn)),
-			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
-			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
-			chromedp.KeyEvent("\x1b"),
-			chromedp.Sleep(300*time.Millisecond),
-		)
-		if err != nil {
-			t.Fatalf("show an error toast and press Escape: %v", err)
-		}
-		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => { const a = document.activeElement;
-			return (a && a.dataset ? a.dataset.action : 'none') + '/' +
-				(document.getElementById('notice').classList.contains('visible') ? 'toast' : 'no toast'); })()`))
-		if err != nil {
-			t.Fatalf("read focus and toast: %v", err)
-		}
-		if got != "run/no toast" {
-			t.Fatalf("after Escape: focus/toast = %q, want %q", got, "run/no toast")
-		}
-	})
-
 	t.Run("Dismiss clicked without taking focus leaves focus alone", func(t *testing.T) {
 		// Safari and Firefox on macOS do not focus a clicked button.
 		err := chromedp.Do(ctx,
@@ -248,9 +230,19 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if overlap {
 			t.Errorf("the toast still covers the focused control")
 		}
-		// A new toast while focus stays on that control.
+		// A new error toast while focus stays on a control that the settled
+		// toast overlaps by 2px. At show() the fade-in still holds the box
+		// 8px lower, so a check of the box as it is then misses the overlap.
 		err = chromedp.Do(ctx,
-			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const n = document.getElementById('notice');
+				n.classList.remove('top');
+				const r = n.getBoundingClientRect();
+				document.querySelector('#notice .notice-close').click();
+				const b = document.getElementById('e2e-probe');
+				b.style.cssText = 'position:fixed;width:auto;height:20px;padding:0;left:' + (r.left + 10) + 'px;top:' + (r.top - 18) + 'px';
+			})()`),
+			chromedp.Sleep(300*time.Millisecond), // the toast fades out
 			chromedp.Focus(chromedp.CSS(`#e2e-probe`)),
 			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure again')`),
 			chromedp.Sleep(300*time.Millisecond),
@@ -307,7 +299,9 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 			})()`),
 			chromedp.Sleep(time.Second),
 			chromedp.Evaluate[chromedp.Void](`window.fetch = window.__realFetch`),
-			chromedp.Focus(chromedp.CSS(`#jobSearch`)),
+			// Where the save leaves focus when the row is not rendered; a
+			// request still armed would move it on the next poll.
+			chromedp.Focus(chromedp.CSS(`#btn-jobs`)),
 			chromedp.Sleep(pastRefresh),
 		)
 		if err != nil {
@@ -318,8 +312,40 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read focus: %v", err)
 		}
-		if got != "jobSearch" {
-			t.Fatalf("focus a poll after the save = %q, want %q (a stale focus request moved it)", got, "jobSearch")
+		if got != "btn-jobs" {
+			t.Fatalf("focus a poll after the save = %q, want %q (a stale focus request moved it)", got, "btn-jobs")
+		}
+	})
+
+	t.Run("a save focuses its row when the refresh did not render", func(t *testing.T) {
+		// Same failing refresh, but focus stays where the save put it: the
+		// row is in the table already, so focus goes there at once.
+		err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				window.fetch = (u, o) => {
+					const s = String(u);
+					if (s.includes('/api/jobs/create')) return Promise.resolve(new Response('', { status: 201 }));
+					if (s.includes('/api/dashboard')) return Promise.reject(new TypeError('stubbed'));
+					return window.__realFetch(u, o);
+				};
+				switchTab('form');
+				document.getElementById('jobName').value = '`+job+`';
+				document.getElementById('jobSchedule').value = '@every 1s';
+				document.getElementById('jobForm').requestSubmit();
+			})()`),
+			chromedp.Sleep(time.Second),
+			chromedp.Evaluate[chromedp.Void](`window.fetch = window.__realFetch`),
+		)
+		if err != nil {
+			t.Fatalf("submit with a failing refresh: %v", err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](
+			`document.activeElement ? (document.activeElement.dataset.job || '') + '/' + (document.activeElement.dataset.action || document.activeElement.id) : 'none'`))
+		if err != nil {
+			t.Fatalf("read focus: %v", err)
+		}
+		if got != job+"/history" {
+			t.Fatalf("focus after the save = %q, want %q", got, job+"/history")
 		}
 	})
 }

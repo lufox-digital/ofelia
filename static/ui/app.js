@@ -1232,7 +1232,10 @@ const toast = (() => {
   function stepAside(target) {
     if (!target || target === document.body || el.contains(target)) return;
     const a = target.getBoundingClientRect(), b = el.getBoundingClientRect();
-    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) el.classList.toggle('top');
+    // At show() the fade-in still holds the box .5rem (8px) lower than
+    // where it settles.
+    const top = b.top - 8;
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && top < a.bottom) el.classList.toggle('top');
   }
   function returnFocus() {
     if (returnTo?.isConnected) { focusQuietly(returnTo); return; }
@@ -1240,8 +1243,10 @@ const toast = (() => {
     // still there; otherwise the selected tab.
     if (returnTo?.dataset?.job) {
       const tbody = document.querySelector('#jobs tbody');
-      const same = jobButtons(tbody, returnTo.dataset.job).find(b => b.dataset.action === returnTo.dataset.action);
-      if (same) { focusQuietly(same); return; }
+      const same = jobButtons(tbody, returnTo.dataset.job);
+      // Pause turns into Resume and back: fall back to the job's name.
+      const next = same.find(b => b.dataset.action === returnTo.dataset.action) || same.find(b => b.dataset.action === 'history');
+      if (next) { focusQuietly(next); return; }
     }
     document.querySelector('.tabs [aria-selected="true"]').focus();
   }
@@ -1266,14 +1271,8 @@ const toast = (() => {
       if (hadFocus) returnFocus();
     });
     el.append(text, closeBtn);
-    // Escape dismisses it without moving focus (an open dialog takes the
-    // key for itself), and the toast steps aside from a control it would
-    // hide: it sits fixed over the last rows (SC 2.4.11).
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !el.classList.contains('visible') || document.querySelector('dialog[open]')) return;
-      if (document.activeElement === closeBtn) returnFocus();
-      hide();
-    });
+    // The toast steps aside from a control it would hide: it sits fixed
+    // over the last rows (SC 2.4.11).
     document.addEventListener('focusin', (e) => {
       if (el.classList.contains('visible')) stepAside(e.target);
     });
@@ -1294,10 +1293,11 @@ const toast = (() => {
     if (!el) build();
     text.textContent = message;
     el.className = `visible ${kind}`;
-    stepAside(document.activeElement);
     const sticky = kind === 'error' && duration === undefined;
     if (!sticky && document.activeElement === closeBtn) returnFocus();
     closeBtn.hidden = !sticky;
+    // Measured with Dismiss in place: it widens the box.
+    stepAside(document.activeElement);
     announce(kind === 'error' ? liveAlert : liveStatus, message);
     clearTimeout(timer);
     if (!sticky) timer = setTimeout(hide, duration ?? 3500);
@@ -1527,11 +1527,20 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // now and to the job's row once the refresh has rendered it.
   document.getElementById('btn-jobs').focus();
   pendingJobFocus = name;
-  await refresh();
-  // That refresh did not render the jobs (identical payload, network
-  // error, sign-in needed): the request expires here, so a later poll
-  // cannot pull focus out of whatever the user is doing by then.
-  pendingJobFocus = null;
+  try {
+    await refresh();
+  } finally {
+    // That refresh did not render the jobs (identical payload, network
+    // error, sign-in needed): focus the row if it is there and focus is
+    // still where the save left it, and let the request expire, so a
+    // later poll cannot pull focus out of whatever the user does next.
+    // Only this save's own request: a later save may have replaced it.
+    if (pendingJobFocus === name) {
+      const at = document.activeElement;
+      if (at === document.body || at?.id === 'btn-jobs') focusJobName(name, true);
+      pendingJobFocus = null;
+    }
+  }
 });
 
 /* role="switch" overrides the input's implicit checkbox role, and with it
