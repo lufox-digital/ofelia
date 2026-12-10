@@ -294,8 +294,10 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read scroll: %v", err)
 		}
-		_ = chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-			`document.getElementById('e2e-spacer').remove(); window.scrollTo(0, 0)`))
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`document.getElementById('e2e-spacer').remove(); window.scrollTo(0, 0)`)); err != nil {
+			t.Fatalf("clean up the spacer: %v", err)
+		}
 		if y >= 2000 {
 			t.Errorf("scrollY after a keyboard Dismiss = %v, want the row scrolled into view", y)
 		}
@@ -326,10 +328,12 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read the toast: %v", err)
 		}
-		_ = chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 			document.getElementById('e2e-above').remove();
 			document.querySelector('#notice .notice-close').click();
-		})()`))
+		})()`)); err != nil {
+			t.Fatalf("clean up the probe and the toast: %v", err)
+		}
 		if moved {
 			t.Fatalf("the toast moved to the top for a control 5px above it that it does not cover")
 		}
