@@ -1125,7 +1125,8 @@ historyModal.addEventListener('close', () => {
   // the poll has usually rebuilt the rows by now, so that button is gone
   // and focus would land on <body>. Hand it to the job's current name
   // button instead (also when the dialog was opened by a mouse click on
-  // the row), or to the Jobs tab when the job left the table meanwhile.
+  // the row), or to the Jobs tab when the job's row is not shown: it left
+  // the table, or the search or the Failing filter hides it.
   if (closedJob !== null && !focusJobName(closedJob, false)) document.getElementById('btn-jobs').focus();
 });
 historyModal.addEventListener('click', (e) => {
@@ -1226,6 +1227,13 @@ const toast = (() => {
   // Where focus was before the user moved to Dismiss; it goes back there
   // when the button leaves view, not to <body>.
   let returnTo = null;
+  // Moves the toast to the other edge while it would cover the control
+  // that has focus.
+  function stepAside(target) {
+    if (!target || target === document.body || el.contains(target)) return;
+    const a = target.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) el.classList.toggle('top');
+  }
   function returnFocus() {
     if (returnTo?.isConnected) { focusQuietly(returnTo); return; }
     // A row button the poll rebuilt meanwhile: its successor, if the job is
@@ -1251,8 +1259,11 @@ const toast = (() => {
     closeBtn.textContent = 'Dismiss';
     closeBtn.addEventListener('focus', (e) => { returnTo = e.relatedTarget; });
     closeBtn.addEventListener('click', () => {
+      // A click that did not focus the button (Safari, Firefox on macOS)
+      // leaves focus where the user is working.
+      const hadFocus = document.activeElement === closeBtn;
       hide();
-      returnFocus();
+      if (hadFocus) returnFocus();
     });
     el.append(text, closeBtn);
     // Escape dismisses it without moving focus (an open dialog takes the
@@ -1264,9 +1275,7 @@ const toast = (() => {
       hide();
     });
     document.addEventListener('focusin', (e) => {
-      if (!el.classList.contains('visible') || el.contains(e.target)) return;
-      const a = e.target.getBoundingClientRect(), b = el.getBoundingClientRect();
-      if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) el.classList.toggle('top');
+      if (el.classList.contains('visible')) stepAside(e.target);
     });
     // Inside <main> for the landmark structure; fixed positioning places it.
     document.querySelector('main').appendChild(el);
@@ -1285,6 +1294,7 @@ const toast = (() => {
     if (!el) build();
     text.textContent = message;
     el.className = `visible ${kind}`;
+    stepAside(document.activeElement);
     const sticky = kind === 'error' && duration === undefined;
     if (!sticky && document.activeElement === closeBtn) returnFocus();
     closeBtn.hidden = !sticky;
@@ -1319,11 +1329,6 @@ function showLogin(message) {
   if (!loginDialog.open) {
     loginDialog.showModal();
     loginForm.username.focus();
-  } else if (message) {
-    // A failed attempt in the open dialog: the password is what to fix
-    // next, and the submit button that had focus was disabled meanwhile.
-    loginForm.password.focus();
-    loginForm.password.select();
   }
 }
 // Esc must not dismiss the dialog: behind it every API request fails.
@@ -1355,6 +1360,15 @@ const loginFailures = {
   429: 'Too many sign-in attempts. Wait a minute, then try again.'
 };
 
+// A failed attempt in the open dialog: the password is what to fix next,
+// and the submit button that had focus was disabled meanwhile. Only this
+// form's own failures move focus; a late 401 from another request must
+// not pull it out of the field the user is typing in.
+function loginFailed(message) {
+  showLogin(message);
+  loginForm.password.focus();
+  loginForm.password.select();
+}
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginSubmit.disabled = true;
@@ -1363,7 +1377,7 @@ loginForm.addEventListener('submit', async (e) => {
     // The CSRF token is single-use, so every attempt fetches a new one.
     const tokenResp = await fetch('/api/csrf-token');
     if (!tokenResp.ok) {
-      showLogin(`Sign-in failed (${tokenResp.status}).`);
+      loginFailed(`Sign-in failed (${tokenResp.status}).`);
       return;
     }
     const {csrf_token: csrfToken} = await tokenResp.json();
@@ -1374,7 +1388,7 @@ loginForm.addEventListener('submit', async (e) => {
       body: JSON.stringify({username, password: loginForm.password.value})
     });
     if (!resp.ok) {
-      showLogin(loginFailures[resp.status] || `Sign-in failed (${resp.status}).`);
+      loginFailed(loginFailures[resp.status] || `Sign-in failed (${resp.status}).`);
       return;
     }
     loginForm.password.value = '';
@@ -1384,7 +1398,7 @@ loginForm.addEventListener('submit', async (e) => {
     // network and HTTP failures itself.
     void refresh();
   } catch {
-    showLogin('Network error. Sign-in failed.');
+    loginFailed('Network error. Sign-in failed.');
   } finally {
     loginSubmit.disabled = false;
     loginSubmit.removeAttribute('aria-busy');

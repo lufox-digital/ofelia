@@ -107,6 +107,17 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if !got.OnText {
 			t.Errorf("the error toast's text does not take the pointer, so it cannot be selected")
 		}
+		// The rest of the error toast (its padding) lets clicks through.
+		onPadding, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+			const r = document.getElementById('notice').getBoundingClientRect();
+			const hit = document.elementFromPoint(r.left + 6, r.top + 3);
+			return !!(hit && hit.closest('#notice')); })()`))
+		if err != nil {
+			t.Fatalf("read the toast padding: %v", err)
+		}
+		if onPadding {
+			t.Errorf("a click on the error toast's padding hits the toast; it should reach the page beneath")
+		}
 		err = chromedp.Do(ctx,
 			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`),
 			chromedp.Evaluate[chromedp.Void](`toast.success('e2e done')`),
@@ -188,6 +199,26 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("Dismiss clicked without taking focus leaves focus alone", func(t *testing.T) {
+		// Safari and Firefox on macOS do not focus a clicked button.
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#jobSearch`)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`),
+		)
+		if err != nil {
+			t.Fatalf("dismiss with a click that does not focus: %v", err)
+		}
+		id, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.id`))
+		if err != nil {
+			t.Fatalf("read focus: %v", err)
+		}
+		if id != "jobSearch" {
+			t.Fatalf("focus after Dismiss = %q, want jobSearch", id)
+		}
+	})
+
 	t.Run("toast moves off a control it would hide", func(t *testing.T) {
 		// A control placed where the toast sits, as the last table row's
 		// buttons are when the table fills the viewport.
@@ -206,15 +237,32 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("focus a control under the toast: %v", err)
 		}
-		overlap, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+		const overlapJS = `(() => {
 			const a = document.getElementById('e2e-probe').getBoundingClientRect();
 			const b = document.getElementById('notice').getBoundingClientRect();
-			return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; })()`))
+			return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; })()`
+		overlap, err := chromedp.Run(ctx, chromedp.Evaluate[bool](overlapJS))
 		if err != nil {
 			t.Fatalf("read the positions: %v", err)
 		}
 		if overlap {
 			t.Errorf("the toast still covers the focused control")
+		}
+		// A new toast while focus stays on that control.
+		err = chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#notice .notice-close').click()`),
+			chromedp.Focus(chromedp.CSS(`#e2e-probe`)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure again')`),
+			chromedp.Sleep(300*time.Millisecond),
+		)
+		if err != nil {
+			t.Fatalf("show a toast over the focused control: %v", err)
+		}
+		if overlap, err = chromedp.Run(ctx, chromedp.Evaluate[bool](overlapJS)); err != nil {
+			t.Fatalf("read the positions: %v", err)
+		}
+		if overlap {
+			t.Errorf("a toast shown while the control had focus covers it")
 		}
 		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 			`document.getElementById('e2e-probe').remove(), document.querySelector('#notice .notice-close').click()`)); err != nil {

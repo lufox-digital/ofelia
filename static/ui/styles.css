@@ -446,8 +446,9 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
 #notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
 /* An error stays until dismissed and its text can be selected and copied;
-   a transient toast lets clicks through to the rows beneath it. */
-#notice.visible.error { pointer-events: auto; }
+   the rest of the toast, and a transient toast entirely, lets clicks
+   through to the rows beneath it. */
+#notice.visible.error span { pointer-events: auto; }
 /* Moved up while it would hide the focused control (see app.js). */
 #notice.top { bottom: auto; top: 1rem; }
 @media (prefers-reduced-motion: reduce) {

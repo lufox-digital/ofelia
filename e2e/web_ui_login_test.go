@@ -104,6 +104,23 @@ func TestE2E_WebUI_LoginWithAuthEnabled(t *testing.T) {
 	if errorText != "Invalid username or password." {
 		t.Fatalf("failed sign-in error = %q, want the invalid-credentials message", errorText)
 	}
+	// The password is what to fix after a failed attempt.
+	if id, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.id`)); err != nil || id != "loginPass" {
+		t.Fatalf("focus after a failed sign-in = %q (err %v), want loginPass", id, err)
+	}
+
+	// Step 2b: a 401 from a request sent before the session expired, landing
+	// while the user types the username, leaves focus in the username field.
+	err = chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`#loginUser`)),
+		chromedp.Evaluate[chromedp.Void](`showLogin('Your session has expired. Sign in again.')`),
+	)
+	if err != nil {
+		t.Fatalf("a late 401 with the dialog open: %v", err)
+	}
+	if id, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.id`)); err != nil || id != "loginUser" {
+		t.Fatalf("focus after a late 401 = %q (err %v), want loginUser", id, err)
+	}
 
 	// Step 3: the right password closes the dialog and the dashboard loads.
 	err = chromedp.Do(ctx,
