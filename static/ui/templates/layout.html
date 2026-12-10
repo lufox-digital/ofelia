@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Ofelia</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="pico.min.css">
   <script>
     /* Apply saved preferences before first paint to avoid flash.
@@ -49,7 +52,7 @@
 </head>
 <body>
   <nav class="app-nav">
-    <div class="brand"><h1>Ofelia</h1> <small>by <a href="https://github.com/lufox-digital/ofelia" target="_blank" rel="noopener"><img class="brand-logo logo-light" src="lufox_horizontal_schwarz-blau.svg" alt="Lufox" width="96" height="24"><img class="brand-logo logo-dark" src="lufox_horizontal_blau-weiss.svg" alt="Lufox" width="96" height="24"></a></small></div>
+    <div class="brand"><h1>Ofelia</h1> <small><span class="brand-by">by</span><a href="https://github.com/lufox-digital/ofelia" target="_blank" rel="noopener"><img class="brand-logo logo-light" src="lufox_horizontal_schwarz-blau.svg" alt="Lufox" width="96" height="24"><img class="brand-logo logo-dark" src="lufox_horizontal_blau-weiss.svg" alt="Lufox" width="96" height="24"></a></small></div>
     <div class="tabs" role="tablist">
       <button role="tab" id="btn-jobs" class="active" data-tab="jobs" aria-selected="true" aria-controls="tab-jobs">Jobs<span id="badgeJobs" class="tab-badge">0</span></button>
       <button role="tab" id="btn-form" data-tab="form" aria-selected="false" aria-controls="tab-form" tabindex="-1">Create / Edit</button>
@@ -58,11 +61,15 @@
     </div>
     <div class="nav-right">
       <small id="jobCount"></small>
-      <div class="nav-controls">
+      <!-- Below 481px the controls collapse behind this button: the
+           popover opens them under it. Wider, the button is hidden and the
+           controls sit in the bar (styles.css, "Nav menu"). -->
+      <button id="navMenuBtn" class="nav-btn nav-menu-btn" type="button" popovertarget="navControls">Menu</button>
+      <div class="nav-controls" id="navControls" popover>
         <select id="timezoneSelect" aria-label="Time zone" data-custom-tooltip="How timestamps are displayed">
-          <option value="local">🕐 Browser</option>
-          <option value="server">🖥 Server</option>
-          <option value="utc">🌐 UTC</option>
+          <option value="local">Browser time</option>
+          <option value="server">Server time</option>
+          <option value="utc">UTC</option>
         </select>
         <!-- app.js sets the label ("Theme: Light"), which contains the
              visible text, so speech input can say what it sees. -->
@@ -133,6 +140,10 @@
         <a href="https://github.com/lufox-digital/ofelia/discussions" target="_blank" rel="noopener">Discussions</a>
         <span class="sep">&middot;</span>
         <a href="https://github.com/lufox-digital/ofelia/blob/main/README.md" target="_blank" rel="noopener">Docs</a>
+        <span class="sep">&middot;</span>
+        <a href="https://www.lufox.de/impressum/" lang="de" target="_blank" rel="noopener">Impressum</a>
+        <span class="sep">&middot;</span>
+        <a href="https://www.lufox.de/datenschutz/" lang="de" target="_blank" rel="noopener">Datenschutz</a>
       </div>
     </div>
   </footer>

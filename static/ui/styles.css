@@ -15,7 +15,10 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
    subsets from @fontsource-variable/manrope and
    @fontsource-variable/ibm-plex-sans 5.3.0; SIL Open Font License 1.1,
    texts in fonts/OFL-*.txt. Manrope sets headings, the product name,
-   tabs and stat values; IBM Plex Sans sets everything else. */
+   tabs and stat values; IBM Plex Sans sets everything else. IBM Plex
+   Mono (schedules, commands, config keys, output) is the static 400
+   weight, latin and latin-ext, from @fontsource/ibm-plex-mono 5.3.2,
+   same licence, text in fonts/OFL-IBM-Plex-Mono.txt. */
 @font-face { font-family: "Manrope"; font-style: normal; font-display: swap;
   font-weight: 200 800; src: url("fonts/manrope-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
@@ -28,14 +31,23 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
 @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-display: swap;
   font-weight: 100 700; src: url("fonts/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2");
   unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap;
+  font-weight: 400; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap;
+  font-weight: 400; src: url("fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
 
 /* ── Shared layout tokens ── */
 :root {
   /* Lufox type stacks. Pico reads --pico-font-family-sans-serif for all
-     text; the emoji tail keeps the timezone select's emoji rendering. */
+     text and --pico-font-family-monospace for code, kbd, pre and samp.
+     No emoji tail: the UI shows no emoji (Lufox voice rule). */
   --lx-font-display: Manrope, "Helvetica Neue", Arial, sans-serif;
   --lx-font-text: "IBM Plex Sans", system-ui, sans-serif;
-  --pico-font-family-sans-serif: var(--lx-font-text), var(--pico-font-family-emoji);
+  --lx-font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --pico-font-family-sans-serif: var(--lx-font-text);
+  --pico-font-family-monospace: var(--lx-font-mono);
   /* Horizontal page-edge padding shared by the nav bar and the footer,
      so both full-width bars stay aligned. */
   --layout-pad-x: 1rem;
@@ -70,11 +82,15 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
   --z-toast: 50;
   --z-tooltip: 60;
 
-  /* Sort-indicator chevrons (SVG masks), defined once and reused by the
-     prefixed and unprefixed mask-image alike. */
-  --chevron-both: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 9l5-5 5 5'/%3E%3Cpath d='M7 15l5 5 5-5'/%3E%3C/svg%3E");
-  --chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 15l6-6 6 6'/%3E%3C/svg%3E");
-  --chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  /* Icons are Material Symbols Rounded, filled, weight 400 (Lufox rule),
+     paths from @material-symbols/svg-400 0.50.0 (rounded/*-fill.svg,
+     Apache-2.0, LICENSE-Material-Symbols.txt). Masks, painted in
+     currentColor: unfold_more, keyboard_arrow_up and keyboard_arrow_down
+     for the sort indicator, warning for the failing count. */
+  --chevron-both: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='%23000'%3E%3Cpath d='m480-208 114-114q9.13-9 22.07-9 12.93 0 21.93 9.1 9 9.11 9 22 0 12.9-9 21.9L501-141q-5 5-10.13 7-5.14 2-11 2-5.87 0-10.87-2-5-2-10-7L322-278q-9-9.13-9-22.07 0-12.93 9.1-21.93 9.11-9 22-9 12.9 0 21.9 9l114 114Zm0-540L366-634q-9.13 9-22.07 9-12.93 0-21.93-9.1-9-9.11-9-22 0-12.9 9-21.9l137-137q5-5 10.13-7 5.14-2 11-2 5.87 0 10.87 2 5 2 10 7l137 137q9 9.13 9 22.07 0 12.93-9.1 21.93-9.11 9-22 9-12.9 0-21.9-9L480-748Z'/%3E%3C/svg%3E");
+  --chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='%23000'%3E%3Cpath d='M480-554 304-378q-9 9-21 8.5t-21-9.5q-9-9-9-21.5t9-21.5l197-197q9-9 21-9t21 9l198 198q9 9 9 21t-9 21q-9 9-21.5 9t-21.5-9L480-554Z'/%3E%3C/svg%3E");
+  --chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='%23000'%3E%3Cpath d='M469-358q-5-2-10-7L261-563q-9-9-8.5-21.5T262-606q9-9 21.5-9t21.5 9l175 176 176-176q9-9 21-8.5t21 9.5q9 9 9 21.5t-9 21.5L501-365q-5 5-10 7t-11 2q-6 0-11-2Z'/%3E%3C/svg%3E");
+  --icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='%23000'%3E%3Cpath d='M92-120q-9 0-15.5-4T66-135q-4-7-4.5-14.5T66-165l388-670q5-8 11.5-11.5T480-850q8 0 14.5 3.5T506-835l388 670q5 8 4.5 15.5T894-135q-4 7-10.5 11t-15.5 4H92Zm413.5-125.5Q514-254 514-267t-8.5-21.5Q497-297 484-297t-21.5 8.5Q454-280 454-267t8.5 21.5Q471-237 484-237t21.5-8.5Zm0-111Q514-365 514-378v-164q0-13-8.5-21.5T484-572q-13 0-21.5 8.5T454-542v164q0 13 8.5 21.5T484-348q13 0 21.5-8.5Z'/%3E%3C/svg%3E");
 
   /* Primary-tinted surfaces, one scale: hover < chip < chip hover.
      Deletion chips reuse the same steps on the red channel. */
@@ -147,6 +163,16 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
   --pico-form-element-focus-color: transparent;
   --lx-focus-ring: var(--brand);
   --pico-primary-inverse: #fff;
+  /* No drop shadows (Lufox rule): Pico's cards, dialogs and dropdowns
+     read these. Edges come from borders and surface contrast. */
+  --pico-box-shadow: none;
+  --pico-card-box-shadow: none;
+  /* Pico's icons that this UI shows, redrawn from Material Symbols
+     Rounded (see the masks above): the select chevron, the search field,
+     the aria-busy spinner (rotation kept, slowed for reduced motion). */
+  --pico-icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(136, 145, 164)'%3E%3Cpath d='M469-358q-5-2-10-7L261-563q-9-9-8.5-21.5T262-606q9-9 21.5-9t21.5 9l175 176 176-176q9-9 21-8.5t21 9.5q9 9 9 21.5t-9 21.5L501-365q-5 5-10 7t-11 2q-6 0-11-2Z'/%3E%3C/svg%3E");
+  --pico-icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(136, 145, 164)'%3E%3Cpath d='M378-329q-108.16 0-183.08-75Q120-479 120-585t75-181q75-75 181.5-75t181 75Q632-691 632-584.85 632-542 618-502q-14 40-42 75l242 240q9 8.56 9 21.78T818-143q-9 9-22.22 9-13.22 0-21.78-9L533-384q-30 26-69.96 40.5Q423.08-329 378-329Zm-1-60q81.25 0 138.13-57.5Q572-504 572-585t-56.87-138.5Q458.25-781 377-781q-82.08 0-139.54 57.5Q180-666 180-585t57.46 138.5Q294.92-389 377-389Z'/%3E%3C/svg%3E");
+  --pico-icon-loading: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(136, 145, 164)'%3E%3Cstyle%3Eg{animation:r 1s linear infinite;transform-origin:480px -480px}@keyframes r{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){g{animation-duration:3s}}%3C/style%3E%3Cg%3E%3Cpath d='M323-111q-73-31-127-85t-85-127q-31-73-31-157t31-157q31-73 85-127t127-85q73-31 157-31 12 0 21 9t9 21q0 12-9 21t-21 9q-141 0-240.5 99.5T140-480q0 141 99.5 240.5T480-140q141 0 240.5-99.5T820-480q0-12 9-21t21-9q12 0 21 9t9 21q0 84-31 157t-85 127q-54 54-127 85T480-80q-84 0-157-31Z'/%3E%3C/g%3E%3C/svg%3E");
   /* Pico's own stripe color is ~4% alpha — invisible on the anthracite
      dark background. 6% of the contrast color reads in both themes and
      feeds Pico's odd-row rule and our history pair rule alike. */
@@ -165,6 +191,7 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
    selector as above also matches auto mode on a dark system; the
    prefers-color-scheme block below comes later and wins there. */
 :root:not([data-theme="dark"]) {
+  --pico-icon-invalid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(200.25, 79.25, 72.25)'%3E%3Cpath d='M503.5-289.48q9.5-9.48 9.5-23.5t-9.48-23.52q-9.48-9.5-23.5-9.5t-23.52 9.48q-9.5 9.48-9.5 23.5t9.48 23.52q9.48 9.5 23.5 9.5t23.52-9.48Zm1-152.15q8.5-8.62 8.5-21.37v-193q0-12.75-8.68-21.38-8.67-8.62-21.5-8.62-12.82 0-21.32 8.62-8.5 8.63-8.5 21.38v193q0 12.75 8.68 21.37 8.67 8.63 21.5 8.63 12.82 0 21.32-8.63ZM480.27-80q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Z'/%3E%3C/svg%3E");
   --pico-background-color: var(--lx-surface-100);
   --pico-card-background-color: var(--lx-surface-000);
   --pico-card-sectioning-background-color: var(--lx-surface-100);
@@ -191,6 +218,7 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
    mirroring Pico's selector structure. Table borders need no line here:
    Pico derives --pico-table-border-color from --pico-muted-border-color. */
 :root[data-theme="dark"] {
+  --pico-icon-invalid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(149.5, 74, 80)'%3E%3Cpath d='M503.5-289.48q9.5-9.48 9.5-23.5t-9.48-23.52q-9.48-9.5-23.5-9.5t-23.52 9.48q-9.5 9.48-9.5 23.5t9.48 23.52q9.48 9.5 23.5 9.5t23.52-9.48Zm1-152.15q8.5-8.62 8.5-21.37v-193q0-12.75-8.68-21.38-8.67-8.62-21.5-8.62-12.82 0-21.32 8.62-8.5 8.63-8.5 21.38v193q0 12.75 8.68 21.37 8.67 8.63 21.5 8.63 12.82 0 21.32-8.63ZM480.27-80q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Z'/%3E%3C/svg%3E");
   --pico-background-color: var(--lx-dark-surface-100);
   --pico-card-background-color: var(--lx-dark-surface-000);
   --pico-card-sectioning-background-color: color-mix(in srgb, var(--lx-dark-surface-000) 50%, var(--lx-dark-surface-100));
@@ -218,6 +246,7 @@ body.compact { --pico-spacing: .5rem; --pico-typography-spacing-vertical: .5rem;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    --pico-icon-invalid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(149.5, 74, 80)'%3E%3Cpath d='M503.5-289.48q9.5-9.48 9.5-23.5t-9.48-23.52q-9.48-9.5-23.5-9.5t-23.52 9.48q-9.5 9.48-9.5 23.5t9.48 23.52q9.48 9.5 23.5 9.5t23.52-9.48Zm1-152.15q8.5-8.62 8.5-21.37v-193q0-12.75-8.68-21.38-8.67-8.62-21.5-8.62-12.82 0-21.32 8.62-8.5 8.63-8.5 21.38v193q0 12.75 8.68 21.37 8.67 8.63 21.5 8.63 12.82 0 21.32-8.63ZM480.27-80q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Z'/%3E%3C/svg%3E");
     --pico-background-color: var(--lx-dark-surface-100);
     --pico-card-background-color: var(--lx-dark-surface-000);
     --pico-card-sectioning-background-color: color-mix(in srgb, var(--lx-dark-surface-000) 50%, var(--lx-dark-surface-100));
@@ -262,7 +291,12 @@ main.container { flex: 1 0 auto; width: 100%; }
    cannot fit on a line of its own; word-break: break-all split every
    command mid-word ("sle / ep 4"). */
 td.wrap { white-space: normal; overflow-wrap: anywhere; }
-.mono { font-family: monospace; }
+.mono { font-family: var(--lx-font-mono); }
+/* 0.8125em keeps the size table code text had under the bare
+   `monospace` family, which browsers render at 13/16 of the inherited
+   size; a named family gets no such scaling. Form fields set their own
+   size and were not scaled. */
+td.mono { font-size: .8125em; }
 
 /* Ghost buttons — the shared reset for buttons that render as plain
    interactive text/icons (tab, job name, modal close). */
@@ -505,6 +539,11 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 .stat-card .stat-value { font-size: 1.4rem; line-height: 1.2; font-weight: 600; }
 .stat-card.alert { border-left-color: var(--pico-del-color); }
 .stat-card.alert .stat-value { color: var(--pico-del-color); }
+/* Failing jobs: a warning icon beside the count, so the state is not
+   told by colour alone. */
+.stat-card.alert .stat-value::after { content: ""; display: inline-block; width: .8em; height: .8em;
+  margin-left: .25em; vertical-align: -.05em; background-color: currentColor;
+  -webkit-mask: var(--icon-warning) center / contain no-repeat; mask: var(--icon-warning) center / contain no-repeat; }
 /* The Failing card doubles as a filter toggle. */
 #statFailing { cursor: pointer; }
 #statFailing:hover { border-color: var(--pico-primary); }
@@ -651,10 +690,11 @@ h1, h2, h3, h4, h5, h6,
 /* Nav branding. The Lufox logo files are shipped unmodified, one per
    theme, at the 24px minimum height of the brand rules; the CSS shows
    the one matching the active theme (a <picture> media query would only
-   follow the system setting, not the theme toggle). */
-.brand { display: flex; align-items: center; gap: .3rem; }
-.brand h1 { font-size: 1.1rem; font-weight: 700; margin: 0; line-height: inherit; }
-.brand small { display: inline-flex; align-items: center; gap: .3rem;
+   follow the system setting, not the theme toggle). Clear space around
+   the logo is half its height, 12px (Lufox logo rule). */
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { font-size: 1.1rem; font-weight: 700; margin: 0; line-height: inherit; white-space: nowrap; }
+.brand small { display: inline-flex; align-items: center; gap: 12px;
   font-size: var(--fs-2xs); color: var(--pico-muted-color); }
 .brand-logo { display: block; height: 24px; width: auto; }
 .brand-logo.logo-dark { display: none; }
@@ -671,8 +711,35 @@ h1, h2, h3, h4, h5, h6,
 .nav-btn { background: none; border: var(--border-thin); border-radius: var(--pico-border-radius);
   cursor: pointer; padding: .4rem .7rem; font-size: var(--fs-xs); font-weight: 600; line-height: 1.3;
   color: var(--pico-contrast); margin: 0;
-  min-width: 3.6rem; text-align: center; text-transform: uppercase; letter-spacing: .02em; }
+  min-width: 3.6rem; text-align: center; text-transform: uppercase; letter-spacing: .02em;
+  white-space: nowrap; }
 .nav-btn:hover { border-color: var(--pico-primary); color: var(--pico-primary); }
+
+/* Nav menu. The controls are a popover so that below 481px they collapse
+   behind the Menu button. Wider, this rule undoes the browser's popover
+   styles (hidden, fixed, framed) and the controls sit in the bar. */
+.nav-menu-btn { display: none; anchor-name: --nav-menu; }
+@media (width > 480px) {
+  #navControls { display: flex; position: static; inset: auto; width: auto; height: auto;
+    margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; }
+}
+@media (max-width: 480px) {
+  .nav-menu-btn { display: inline-block; }
+  /* .nav-controls above sets display, which would beat the browser's
+     rule that hides a closed popover. */
+  #navControls:not(:popover-open) { display: none; }
+  #navControls:popover-open { position: fixed; margin: 0; inset: auto;
+    top: 3.5rem; right: var(--layout-pad-x);
+    flex-direction: column; align-items: stretch; gap: .5rem; padding: .75rem;
+    border: var(--border-thin); border-radius: var(--pico-border-radius);
+    background: var(--pico-card-background-color); color: var(--pico-color); }
+  /* Under the Menu button where anchor positioning exists; the fixed
+     offsets above are the fallback. */
+  @supports (position-anchor: --nav-menu) {
+    #navControls:popover-open { position-anchor: --nav-menu;
+      top: calc(anchor(bottom) + .25rem); right: anchor(right); }
+  }
+}
 
 /* Footer — on the Lufox dark surface in both themes (on the dark theme
    it continues the page surface, separated by the thin line). */
@@ -738,9 +805,8 @@ body.compact .app-footer { font-size: var(--fs-2xs); }
   .form-grid { grid-template-columns: 1fr; }
   .tabs button { padding: .3rem .5rem; font-size: var(--fs-xs); }
   .app-footer .footer-inner { flex-direction: column; align-items: flex-start; }
-  .nav-controls { gap: .2rem; }
-  /* Reclaim nav width on phones: the job count and the byline are
-     secondary — without them brand + controls fit 360px. */
+  /* Reclaim nav width on phones: the job count and the word "by" go;
+     the logo stays (Lufox logo rule). */
   #jobCount { display: none; }
-  .brand small { display: none; }
+  .brand-by { display: none; }
 }
