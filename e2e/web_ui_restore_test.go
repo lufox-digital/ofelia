@@ -201,6 +201,31 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("Dismiss returns focus to the origin after the window regained focus", func(t *testing.T) {
+		// Returning to the window fires focus on Dismiss again, with no
+		// relatedTarget; the origin must survive that.
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(runBtn)),
+			chromedp.Evaluate[chromedp.Void](`toast.error('e2e failure')`),
+			chromedp.WaitVisible(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Focus(chromedp.CSS(`#notice .notice-close`)),
+			chromedp.Evaluate[chromedp.Void](
+				`document.querySelector('#notice .notice-close').dispatchEvent(new FocusEvent('focus', { relatedTarget: null }))`),
+			chromedp.KeyEvent("\r"),
+		)
+		if err != nil {
+			t.Fatalf("dismiss after the window regained focus: %v", err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](
+			`document.activeElement ? (document.activeElement.dataset.action || document.activeElement.id) : 'none'`))
+		if err != nil {
+			t.Fatalf("read focus: %v", err)
+		}
+		if got != "run" {
+			t.Fatalf("focus after Dismiss = %q, want the Run button it came from", got)
+		}
+	})
+
 	t.Run("toast moves off a control it would hide", func(t *testing.T) {
 		// A control placed where the toast sits, as the last table row's
 		// buttons are when the table fills the viewport.

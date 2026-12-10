@@ -1262,7 +1262,9 @@ const toast = (() => {
     closeBtn.type = 'button';
     closeBtn.className = 'notice-close';
     closeBtn.textContent = 'Dismiss';
-    closeBtn.addEventListener('focus', (e) => { returnTo = e.relatedTarget; });
+    // Focus coming back from another window has no relatedTarget: keep
+    // the origin recorded when the user first moved here.
+    closeBtn.addEventListener('focus', (e) => { if (e.relatedTarget) returnTo = e.relatedTarget; });
     closeBtn.addEventListener('click', () => {
       // A click that did not focus the button (Safari, Firefox on macOS)
       // leaves focus where the user is working.

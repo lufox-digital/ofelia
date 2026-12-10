@@ -28,17 +28,19 @@ func TestUIPage_AccessibilityMarkup(t *testing.T) {
 	body := rec.Body.String()
 
 	for marker, why := range map[string]string{
-		`<h1>Ofelia</h1>`:                                                    "the page needs one h1 (heading navigation found only the form's h2)",
-		`<h2 class="visually-hidden">Jobs</h2>`:                              "every tab panel has a heading",
-		`<h2 class="visually-hidden">Removed jobs</h2>`:                      "every tab panel has a heading",
-		`<h2 class="visually-hidden">Configuration</h2>`:                     "every tab panel has a heading",
-		`<dialog id="historyModal" aria-labelledby="historyTitle">`:          "the history dialog needs an accessible name",
-		`<h2 id="historyTitle">`:                                             "aria-labelledby must point at the dialog heading",
-		`<output id="liveStatus" class="visually-hidden" aria-live="polite"`: "toasts are announced through a live region present at load (WCAG 4.1.3)",
-		`id="liveAlert" class="visually-hidden" role="alert"`:                "error toasts are announced assertively",
-		`<th scope="col"><span class="visually-hidden">Status</span></th>`:   "the status column header must not be empty",
-		`aria-controls="tab-form" tabindex="-1"`:                             "inactive tabs leave the Tab order (roving tabindex)",
-		`aria-controls="tab-config" tabindex="-1"`:                           "inactive tabs leave the Tab order (roving tabindex)",
+		`<h1>Ofelia</h1>`:                                                                                     "the page needs one h1 (heading navigation found only the form's h2)",
+		`<h2 class="visually-hidden">Jobs</h2>`:                                                               "every tab panel has a heading",
+		`<h2 class="visually-hidden">Removed jobs</h2>`:                                                       "every tab panel has a heading",
+		`<h2 class="visually-hidden">Configuration</h2>`:                                                      "every tab panel has a heading",
+		`<dialog id="historyModal" aria-labelledby="historyTitle">`:                                           "the history dialog needs an accessible name",
+		`<h2 id="historyTitle">`:                                                                              "aria-labelledby must point at the dialog heading",
+		`<output id="liveStatus" class="visually-hidden" aria-live="polite"`:                                  "toasts are announced through a live region present at load (WCAG 4.1.3)",
+		`id="liveAlert" class="visually-hidden" role="alert"`:                                                 "error toasts are announced assertively",
+		`<th scope="col"><span class="visually-hidden">Status</span></th>`:                                    "the status column header must not be empty",
+		`aria-controls="tab-form" tabindex="-1"`:                                                              "inactive tabs leave the Tab order (roving tabindex)",
+		`aria-controls="tab-config" tabindex="-1"`:                                                            "inactive tabs leave the Tab order (roving tabindex)",
+		`<div id="tab-removed" class="tab-panel" role="tabpanel" aria-labelledby="btn-removed" tabindex="0">`: "a panel without focusable content takes focus itself, or Tab skips it",
+		`<div id="tab-config" class="tab-panel" role="tabpanel" aria-labelledby="btn-config" tabindex="0">`:   "a panel without focusable content takes focus itself, or Tab skips it",
 	} {
 		require.Contains(t, body, marker, why)
 	}
