@@ -441,16 +441,20 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
   /* visibility follows the fade, so a faded-out toast leaves the
      accessibility tree instead of lingering there at opacity 0. */
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
-/* A visible toast takes clicks: an error stays until dismissed. */
-#notice.visible { transform: none; visibility: visible; transition-delay: 0s; pointer-events: auto; }
+#notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
 @media (prefers-reduced-motion: reduce) {
   #notice { transform: none; transition: opacity .2s, visibility 0s linear .2s; }
   #notice.visible { transition-delay: 0s; }
 }
 #notice.success { border-left-color: var(--pico-ins-color); }
 #notice.error { border-left-color: var(--pico-del-color); }
+/* Only Dismiss takes clicks: the toast sits over the last table rows, and
+   an error toast stays until dismissed. The color is the page's text
+   color: Pico's button rule redefines --pico-color on the button itself
+   as the primary-inverse white, which vanished on the light card. */
 #notice .notice-close { margin: 0 0 0 auto; padding: 0 .4rem; width: auto; font-size: var(--fs-xs);
-  background: none; border: var(--border-thin); color: var(--pico-color); box-shadow: none; }
+  background: none; border: var(--border-thin); color: var(--page-ink); box-shadow: none;
+  pointer-events: auto; }
 #notice .notice-close[hidden] { display: none; }
 
 /* Striping — Pico's .striped paints the CELLS (td/th) of odd rows, so

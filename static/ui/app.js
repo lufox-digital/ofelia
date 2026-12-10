@@ -154,6 +154,14 @@ function statusDot(failed, skipped) {
 }
 
 /* ── Tooltip ── */
+/* Focus that the page puts back by itself (after a rebuild, after a dialog
+   closed) is not the user arriving on the control: showing the bubble then
+   would bring back one the user had dismissed with Escape. */
+let tooltipQuiet = false;
+function focusQuietly(el, opts) {
+  tooltipQuiet = true;
+  try { el.focus(opts); } finally { tooltipQuiet = false; }
+}
 /* One shared bubble for every [data-custom-tooltip] element, delegated so rows
    re-rendered by the 5s poll need no re-binding. position: fixed uses
    viewport coordinates, so the bubble is immune to overflow-clipping
@@ -223,6 +231,7 @@ function statusDot(failed, skipped) {
     else if (anchor) hide();
   });
   document.addEventListener('focusin', (e) => {
+    if (tooltipQuiet) return;
     const t = e.target.closest('[data-custom-tooltip]');
     if (t) show(t);
   });
@@ -628,7 +637,7 @@ function focusJobName(job, scroll) {
   const tbody = document.querySelector('#jobs tbody');
   const btn = jobButtons(tbody, job).find(b => b.dataset.action === 'history');
   if (!btn) return false;
-  btn.focus({ preventScroll: !scroll });
+  focusQuietly(btn, { preventScroll: !scroll });
   if (scroll) btn.closest('tr').scrollIntoView({ block: 'nearest' });
   return true;
 }
@@ -644,13 +653,14 @@ function restoreJobsFocus(tbody, f) {
   const same = jobButtons(tbody, f.job);
   if (same.length) {
     // Pause turns into Resume and back: fall back to the job's name.
-    (same.find(b => b.dataset.action === f.action) || same.find(b => b.dataset.action === 'history') || same[0])
-      .focus({ preventScroll: true });
+    focusQuietly(same.find(b => b.dataset.action === f.action) || same.find(b => b.dataset.action === 'history') || same[0],
+      { preventScroll: true });
     return;
   }
   const rows = Array.from(tbody.rows).filter(r => r.dataset.jobName);
   if (rows.length === 0) { document.getElementById('btn-jobs').focus(); return; }
-  rows[Math.min(f.index, rows.length - 1)].querySelector('button.job-name')?.focus({ preventScroll: true });
+  const next = rows[Math.min(f.index, rows.length - 1)].querySelector('button.job-name');
+  if (next) focusQuietly(next, { preventScroll: true });
 }
 
 function renderJobs() {
@@ -1196,6 +1206,13 @@ const toast = (() => {
   let text = null;
   let closeBtn = null;
   let timer = null;
+  let announceTimer = null;
+  // Where focus was before the user moved to Dismiss; it goes back there
+  // when the button leaves view, not to <body>.
+  let returnTo = null;
+  function returnFocus() {
+    (returnTo?.isConnected ? returnTo : document.getElementById('btn-jobs')).focus();
+  }
   function hide() {
     clearTimeout(timer);
     el?.classList.remove('visible');
@@ -1208,13 +1225,10 @@ const toast = (() => {
     closeBtn.type = 'button';
     closeBtn.className = 'notice-close';
     closeBtn.textContent = 'Dismiss';
-    // Dismissing removes the button from view, so focus goes back to
-    // where it was before the user moved to the toast, not to <body>.
-    let returnTo = null;
     closeBtn.addEventListener('focus', (e) => { returnTo = e.relatedTarget; });
     closeBtn.addEventListener('click', () => {
       hide();
-      (returnTo?.isConnected ? returnTo : document.getElementById('btn-jobs')).focus();
+      returnFocus();
     });
     el.append(text, closeBtn);
     // Inside <main> for the landmark structure; fixed positioning places it.
@@ -1223,15 +1237,19 @@ const toast = (() => {
   function announce(region, message) {
     // Emptied first and refilled on the next task, so the same message
     // twice in a row is announced twice.
+    // A refill still pending from the previous toast is cancelled, or it
+    // would write the older message after this one was cleared.
+    clearTimeout(announceTimer);
     liveStatus.textContent = '';
     liveAlert.textContent = '';
-    setTimeout(() => { region.textContent = message; }, 50);
+    announceTimer = setTimeout(() => { region.textContent = message; }, 50);
   }
   function show(message, {kind = 'info', duration} = {}) {
     if (!el) build();
     text.textContent = message;
     el.className = `visible ${kind}`;
     const sticky = kind === 'error' && duration === undefined;
+    if (!sticky && document.activeElement === closeBtn) returnFocus();
     closeBtn.hidden = !sticky;
     announce(kind === 'error' ? liveAlert : liveStatus, message);
     clearTimeout(timer);
@@ -1458,7 +1476,11 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // now and to the job's row once the refresh has rendered it.
   document.getElementById('btn-jobs').focus();
   pendingJobFocus = name;
-  void refresh();
+  await refresh();
+  // That refresh did not render the jobs (identical payload, network
+  // error, sign-in needed): the request expires here, so a later poll
+  // cannot pull focus out of whatever the user is doing by then.
+  pendingJobFocus = null;
 });
 
 /* role="switch" overrides the input's implicit checkbox role, and with it
