@@ -103,11 +103,12 @@ func TestAuthStatusHandler_NoAuth(t *testing.T) {
 	w := httptest.NewRecorder()
 	httpSrv.Handler.ServeHTTP(w, req)
 
-	// When auth is disabled, NewServerWithAuth with nil config acts like NewServer
-	// The auth status endpoint may or may not be registered
-	// Just verify it doesn't panic and returns a valid response
-	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusNotFound,
-		"expected 200 or 404, got %d", w.Code)
+	// Registered with auth off as well: the UI asks it on every load, and a
+	// 404 showed as an error in the browser console.
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Equal(t, false, resp["authEnabled"])
 }
 
 func TestAuthStatusHandler_InvalidToken(t *testing.T) {

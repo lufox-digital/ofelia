@@ -351,12 +351,15 @@ func (s *Server) routes(hc *HealthChecker, ui http.Handler) []route {
 		rs = append(rs,
 			route{pathAPILogin, loginHandler, true},
 			route{"/api/logout", http.HandlerFunc(s.logoutHandler), false},
-			route{pathAPIAuthStatus, http.HandlerFunc(s.authStatusHandler), true},
 			route{pathAPICSRFToken, http.HandlerFunc(s.csrfTokenHandler), true},
 		)
 	}
 
+	// Registered with auth on or off: the UI asks it on every load, and
+	// without auth a 404 there showed as an error in the browser console.
+	// The handler answers {"authEnabled": false} when auth is off.
 	rs = append(rs,
+		route{pathAPIAuthStatus, http.HandlerFunc(s.authStatusHandler), true},
 		route{"/api/jobs/removed", http.HandlerFunc(s.removedJobsHandler), false},
 		route{"/api/jobs/disabled", http.HandlerFunc(s.disabledJobsHandler), false},
 		route{"/api/jobs/run", http.HandlerFunc(s.runJobHandler), false},
@@ -1007,7 +1010,7 @@ func (s *Server) createJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateJobName(req.Name); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeFieldError(w, err.Error(), fieldName)
 		return
 	}
 	// Same policy as update and delete (#593): a name the config owns is
@@ -1021,12 +1024,15 @@ func (s *Server) createJobHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if s.refuseSchedule(w, req.Name, job.GetSchedule()) {
+		return
+	}
 	if err := s.scheduler.AddJob(job); err != nil { //nolint:contextcheck // the job outlives the request
 		s.scheduler.Logger.Error("create job failed", "job", req.Name, "error", err)
 		// The guard above keeps config-owned names out, so the refusal is
 		// about this request only, not about a configured job.
 		s.scheduler.DiscardRefusal(req.Name)
-		http.Error(w, "failed to create job", http.StatusBadRequest)
+		writeJobAddError(w, err, "failed to create job", http.StatusBadRequest)
 		return
 	}
 	s.originsMu.Lock()
@@ -1056,7 +1062,7 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateJobName(req.Name); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeFieldError(w, err.Error(), fieldName)
 		return
 	}
 	// Same policy as delete (#593): config-owned jobs are changed at
@@ -1070,6 +1076,9 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	job, err := s.jobFromRequest(&req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.refuseSchedule(w, req.Name, job.GetSchedule()) {
 		return
 	}
 
@@ -1088,7 +1097,7 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		if err := s.scheduler.AddJob(job); err != nil { //nolint:contextcheck // the job outlives the request
 			s.scheduler.Logger.Error("add job failed during update", "job", req.Name, "error", err)
 			s.scheduler.DiscardRefusal(req.Name)
-			http.Error(w, "failed to create job", http.StatusBadRequest)
+			writeJobAddError(w, err, "failed to create job", http.StatusBadRequest)
 			return
 		}
 		status = http.StatusCreated

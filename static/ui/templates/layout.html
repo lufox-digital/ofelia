@@ -75,6 +75,10 @@
   </nav>
 
   <main class="container">
+    <!-- Connection state: the <output> is a status live region present
+         from page load; app.js fills and reveals the banner inside it, so
+         the text is announced when it appears. -->
+    <output class="conn-region" aria-live="polite"><span id="connBanner" class="conn-banner" hidden></span></output>
     {{template "tabs-jobs.html" .}}
     {{template "tabs-form.html" .}}
     {{template "tabs-removed.html" .}}
@@ -104,6 +108,19 @@
        go to the polite status region, errors to the assertive alert. -->
   <output id="liveStatus" class="visually-hidden" aria-live="polite" aria-atomic="true"></output>
   <div id="liveAlert" class="visually-hidden" role="alert" aria-atomic="true"></div>
+
+  <!-- Delete confirmation (app.js confirmDialog). Cancel has focus when it
+       opens, so Enter does not delete by accident. -->
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <article>
+      <h2 id="confirmTitle">Delete job?</h2>
+      <p id="confirmText"></p>
+      <footer>
+        <button type="button" id="confirmCancel" class="secondary">Cancel</button>
+        <button type="button" id="confirmOk" class="danger">Delete</button>
+      </footer>
+    </article>
+  </dialog>
 
   <footer class="app-footer">
     <div class="footer-inner">

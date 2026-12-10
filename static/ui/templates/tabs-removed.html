@@ -1,7 +1,7 @@
 <!-- REMOVED TAB -->
 <div id="tab-removed" class="tab-panel" role="tabpanel" aria-labelledby="btn-removed" tabindex="0">
   <h2 class="visually-hidden">Removed jobs</h2>
-  <div class="overflow-auto">
+  <div id="removedTableWrap" class="overflow-auto" hidden>
     <table id="removedJobs" class="striped">
       <thead>
         <tr>
@@ -16,5 +16,5 @@
       <tbody></tbody>
     </table>
   </div>
-  <p id="removedEmpty" class="empty" style="display:none">No removed jobs.</p>
+  <p id="removedEmpty" class="empty">No removed jobs. A job is listed here, with its last run, after it is deleted or leaves the configuration. The list is kept in memory until the daemon restarts.</p>
 </div>
