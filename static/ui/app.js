@@ -1189,7 +1189,14 @@ function formatGoDuration(ns) {
   if (n < 1e3) return `${sign}${n}ns`;
   // Go prints all significant digits of the unit: 1.234567ms, 1.5µs.
   // Trimmed as text: a number below 1e-6 would print as 5e-7.
-  const digits = (x, places) => x.toFixed(places).replace(/\.?0+$/, '');
+  // Trailing zeros are cut by a loop: a regex like /\.?0+$/ backtracks.
+  const digits = (x, places) => {
+    const s = x.toFixed(places);
+    let end = s.length;
+    while (s[end - 1] === '0') end--;
+    if (s[end - 1] === '.') end--;
+    return s.slice(0, end);
+  };
   if (n < 1e6) return `${sign}${digits(n / 1e3, 3)}µs`;
   if (n < 1e9) return `${sign}${digits(n / 1e6, 6)}ms`;
   const h = Math.floor(n / 3.6e12); n -= h * 3.6e12;
@@ -1660,12 +1667,13 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
     {onError: (message, field) => {
       const stale = state !== formState || form.offsetParent === null;
-      if (!stale && field && showFieldError(field, message)) return true;
+      // Not shown at a field: apiPost shows the message as a toast.
+      if (!stale) return showFieldError(field, message);
       // A name of any length can reach here (the server refuses one over
       // 256 bytes); cut by code points, so no surrogate pair is split.
       const chars = [...name];
       const shown = chars.length > 60 ? chars.slice(0, 59).join('') + '…' : name;
-      toast.error(stale ? `Job "${shown}" was not ${done}: ${message}` : message);
+      toast.error(`Job "${shown}" was not ${done}: ${message}`);
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
