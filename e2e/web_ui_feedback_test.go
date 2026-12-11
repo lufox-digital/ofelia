@@ -169,7 +169,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(got, "was not created: invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+	if !strings.HasPrefix(got, `Job "`+job+`" was not created: invalid schedule: `) || !strings.HasSuffix(got, "|false") {
 		t.Errorf("after leaving the form: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
 	}
 	// Dismissed, as a user would: the error toast stays until then, over
@@ -406,8 +406,43 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(got, "was not created: invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+	if !strings.HasPrefix(got, `Job "`+late+`-2" was not created: invalid schedule: `) || !strings.HasSuffix(got, "|false") {
 		t.Errorf("late refusal while editing another job: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
+	}
+
+	// A late refusal of any kind names its job: here the user has changed
+	// the form meanwhile, and the server refuses a name the config owns.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
+		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)),
+		chromedp.Sleep(300*time.Millisecond), // its fade-out
+		chromedp.Click(chromedp.CSS(`#formClearBtn`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), "e2e-web-feedback-seed"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); return f(u, o);`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), " again"),
+	)
+	if err != nil {
+		t.Fatalf("submit and change the form: %v", err)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
+	}
+	waitJobRequest(t)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); strings.HasPrefix(got, `Job "e2e-web-feedback-seed" was not created: `) {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, `Job "e2e-web-feedback-seed" was not created: `) {
+		t.Errorf("late refusal of a config-owned name = %q, want it to name the job", got)
 	}
 
 	for _, d := range []time.Duration{

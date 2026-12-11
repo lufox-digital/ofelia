@@ -1457,10 +1457,10 @@ logoutBtn.addEventListener('click', async () => {
 });
 
 /* ── Actions ── */
-/* onFieldError(field, message) is offered a 400 that names a request
-   field (X-Error-Field); when it returns true it has shown the message at
-   the field, and no toast is shown. */
-async function apiPost(url, body, {onFieldError} = {}) {
+/* onError(message, field) is offered every refusal, with the request
+   field it names (X-Error-Field) or null; when it returns true it has
+   shown the message itself, and apiPost shows no toast. */
+async function apiPost(url, body, {onError} = {}) {
   let resp;
   try {
     resp = await fetch(url, {
@@ -1484,7 +1484,7 @@ async function apiPost(url, body, {onFieldError} = {}) {
   if (!resp.ok) {
     const message = (await resp.text().catch(() => '')).trim() || `Request failed (${resp.status})`;
     const field = resp.headers.get('X-Error-Field');
-    if (!(field && onFieldError?.(field, message))) toast.error(message);
+    if (!onError?.(message, field)) toast.error(message);
   }
   return resp.ok;
 }
@@ -1584,10 +1584,8 @@ function showFieldError(field, message) {
   const id = FIELD_INPUTS[field];
   if (!id) return false;
   const input = document.getElementById(id);
-  // The name is read-only while editing, so it cannot be the field to fix;
-  // a form the user has left meanwhile (its tab panel is hidden, so the
-  // input has no offsetParent) shows nothing, so the toast has to.
-  if (input.readOnly || input.offsetParent === null) return false;
+  // The name is read-only while editing, so it cannot be the field to fix.
+  if (input.readOnly) return false;
   const err = document.getElementById(id + 'Error');
   err.textContent = message;
   err.hidden = false;
@@ -1612,6 +1610,9 @@ function clearFieldErrors() {
   formState++;
   Object.values(FIELD_INPUTS).forEach(clearFieldError);
 }
+// Any change to the form makes an answer still in flight one for an older
+// state of it.
+document.getElementById('jobForm').addEventListener('input', () => { formState++; });
 // Editing a marked field takes the mark away; the server checks again on submit.
 Object.values(FIELD_INPUTS).forEach((id) => {
   document.getElementById(id).addEventListener('input', () => clearFieldError(id));
@@ -1649,12 +1650,16 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // deliberately resumed mid-edit.
   clearFieldErrors();
   const state = formState;
-  // A refusal for a form the user has left, cleared or filled with another
-  // job meanwhile comes as a toast that names the job it is about.
+  const form = document.getElementById('jobForm');
+  // A refusal for a form the user has left (its panel is hidden, so it has
+  // no offsetParent), changed, cleared or filled with another job meanwhile
+  // comes as a toast that names the job it is about.
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
-    {onFieldError: (field, message) => {
-      if (state === formState && showFieldError(field, message)) return true;
-      toast.error(`Job "${name}" was not ${done}: ${message}`);
+    {onError: (message, field) => {
+      const stale = state !== formState || form.offsetParent === null;
+      if (!stale && field && showFieldError(field, message)) return true;
+      const shown = name.length > 60 ? name.slice(0, 59) + '…' : name;
+      toast.error(stale ? `Job "${shown}" was not ${done}: ${message}` : message);
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
