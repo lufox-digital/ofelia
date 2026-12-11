@@ -1,0 +1,3 @@
+- Web UI: the stat cards are a named group for screen readers, and every job that shares the next run is in the Next card's text, not only in its tooltip ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI: the focus ring of the tabs is no longer cut off at 1150px wide and below, and keyboard focus on a run's view/hide output toggle survives the history refresh ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI: the sort chevrons stay visible in forced colors (Windows High Contrast), and the footer links are at least 24px high on phones in compact density (WCAG 2.5.8) ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
