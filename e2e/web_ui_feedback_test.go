@@ -148,7 +148,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 
 	// The user leaves the form while the request is in flight: the refusal
 	// comes as a toast, not as an error in a form nobody sees.
-	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); return f(u, o);`)
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
@@ -156,20 +156,29 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit and leave the form: %v", err)
 	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
+	}
 	waitJobRequest(t)
 	// The app reads the body after the request has finished: wait for the
 	// toast, bounded.
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		got = read("read the feedback", `[document.querySelector('#notice.visible')?.textContent ?? '',
 			String(document.getElementById('jobSchedule').hasAttribute('aria-invalid'))].join('|')`)
-		if strings.HasPrefix(got, "invalid schedule: ") {
+		if strings.Contains(got, "was not created: invalid schedule: ") {
 			break
 		}
 	}
-	if !strings.HasPrefix(got, "invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+	if !strings.Contains(got, "was not created: invalid schedule: ") || !strings.HasSuffix(got, "|false") {
 		t.Errorf("after leaving the form: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
 	}
-	if err = chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#btn-form`))); err != nil {
+	// Dismissed, as a user would: the error toast stays until then, over
+	// the bottom-right corner where the submit button is.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+	)
+	if err != nil {
 		t.Fatalf("back to the form: %v", err)
 	}
 	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('jobSchedule');
@@ -341,7 +350,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fill the form: %v", err)
 	}
-	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); return f(u, o);`)
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
@@ -349,6 +358,9 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("create and open another job: %v", err)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
 	}
 	waitJobRequest(t)
 	want := `Job "` + late + `" created.`
@@ -362,9 +374,11 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	}
 
 	// A refusal that arrives after the user opened another job for editing
-	// comes as a toast; the other job's fields stay as they are.
+	// comes as a toast that names the job; the other job's fields stay as
+	// they are.
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.Click(chromedp.CSS(`#formClearBtn`)),
 		chromedp.SendKeys(chromedp.CSS(`#jobName`), late+"-2"),
 		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "every tuesday"),
 		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
@@ -372,7 +386,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fill the form: %v", err)
 	}
-	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); return f(u, o);`)
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
@@ -381,15 +395,18 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit and open another job: %v", err)
 	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
+	}
 	waitJobRequest(t)
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		got = read("read the feedback", `[document.querySelector('#notice.visible')?.textContent ?? '',
 			String(document.getElementById('jobSchedule').hasAttribute('aria-invalid'))].join('|')`)
-		if strings.HasPrefix(got, "invalid schedule: ") {
+		if strings.Contains(got, "was not created: invalid schedule: ") {
 			break
 		}
 	}
-	if !strings.HasPrefix(got, "invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+	if !strings.Contains(got, "was not created: invalid schedule: ") || !strings.HasSuffix(got, "|false") {
 		t.Errorf("late refusal while editing another job: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
 	}
 

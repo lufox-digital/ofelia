@@ -1649,10 +1649,14 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // deliberately resumed mid-edit.
   clearFieldErrors();
   const state = formState;
-  // A refusal for a form the user has edited or cleared meanwhile comes as
-  // a toast.
+  // A refusal for a form the user has left, cleared or filled with another
+  // job meanwhile comes as a toast that names the job it is about.
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
-    {onFieldError: (field, message) => state === formState && showFieldError(field, message)});
+    {onFieldError: (field, message) => {
+      if (state === formState && showFieldError(field, message)) return true;
+      toast.error(`Job "${name}" was not ${done}: ${message}`);
+      return true;
+    }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${done}.`);
   const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
