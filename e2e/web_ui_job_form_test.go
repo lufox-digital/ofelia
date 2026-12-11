@@ -135,9 +135,14 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`#jobs tbody button[data-action="edit"][data-job="e2e-form-new"]`)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('jobCommand').value = 'echo new2'`),
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Evaluate[chromedp.Void](`window.__savesAt = window.__saves`),
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
 		chromedp.Click(chromedp.CSS(`#jobs tbody button[data-action="edit"][data-job="e2e-form-b"]`)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('jobCommand').value = 'echo b-unsaved'`),
+		// b's submit (Enter) while a's save runs sends nothing and says why.
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "\r"),
+		chromedp.Poll[chromedp.Void](`document.getElementById('liveStatus').textContent.startsWith('A save is still in progress')
+			&& window.__saves === window.__savesAt`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Evaluate[chromedp.Void](`window.__release()`),
 	} {
 		stepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -232,8 +237,8 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	// The toast fills its live region 50 ms after it clears it.
 	waitFor("the timeout is reported", `document.getElementById('liveAlert').textContent !== ''`, 5*time.Second)
 	got = read("read the timeout feedback", `document.getElementById('liveAlert').textContent`)
-	if !strings.Contains(got, "No answer from the server") || strings.Contains(got, "not created") {
-		t.Fatalf("timeout message = %q, want it to say there was no answer without claiming the job was not created", got)
+	if !strings.Contains(got, "No answer from the server") || !strings.Contains(got, "Check the Jobs list") || strings.Contains(got, "not created") {
+		t.Fatalf("timeout message = %q, want it to say there was no answer, to check the list, and not claim the job was not created", got)
 	}
 
 	// 4. An unset list option has its row in the Config tab; job

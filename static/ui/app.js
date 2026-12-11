@@ -1690,6 +1690,10 @@ let justSaved = null;
    save without a word. */
 const SAVE_TIMEOUT_MS = 30000;
 let saving = false;
+// The form state the running save started from: a submit from a form
+// changed since (another job opened, more typed) is not a double click
+// and is told why nothing happens.
+let savingState = 0;
 function setSaving(on) {
   saving = on;
   const btn = document.getElementById('formSubmitBtn');
@@ -1703,7 +1707,11 @@ function setSaving(on) {
 }
 document.getElementById('jobForm').addEventListener('submit', async e => {
   e.preventDefault();
-  if (saving) return;
+  if (saving) {
+    if (formState !== savingState) toast.info('A save is still in progress. Submit again when it has finished.');
+    return;
+  }
+  savingState = formState;
   setSaving(true);
   try {
     await saveJob();
@@ -1741,8 +1749,14 @@ async function saveJob() {
   const stale = () => state !== formState || form.offsetParent === null;
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
     {timeoutMs: SAVE_TIMEOUT_MS, onError: (message, field, {timedOut} = {}) => {
-      // Not shown at a field: apiPost shows the message as a toast.
-      if (!stale()) return showFieldError(field, message);
+      // A create may have gone through: a second one would be refused.
+      if (timedOut) message += ' Check the Jobs list before you save again.';
+      // Not shown at a field: shown as a toast here, since apiPost's own
+      // toast would lose the sentence added above.
+      if (!stale()) {
+        if (!showFieldError(field, message)) toast.error(message);
+        return true;
+      }
       // A refusal for a form the user has moved on from comes as a toast
       // that names the job it is about. A name of any length can reach
       // here (the server refuses one over 256 bytes); cut by code points,
