@@ -1,0 +1,3 @@
+- Web UI: a double click or Enter on the job form's submit button no longer sends a second request; the button shows the save as busy, and a save without an answer ends after 30 seconds with a message that says the job may still have been saved ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
+- Web UI: a save that finishes after the user opened another job keeps that job's form and the tab instead of resetting them ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
+- Web UI: an unset list or switch option (`null` in `/api/config`, for example `web-trusted-proxies`) has a "not set" row in the Config tab instead of no row ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
