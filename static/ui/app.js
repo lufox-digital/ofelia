@@ -1251,7 +1251,7 @@ function renderConfigTable({config: cfg, durations}) {
     const tr = document.createElement('tr');
     if (durationPaths.has(k) && typeof v === 'number') v = formatGoDuration(v);
     // An empty value or list reads as "not set", not as a blank cell.
-    const cell = v === '' || (Array.isArray(v) && v.every(x => x === ''))
+    const cell = v === null || v === '' || (Array.isArray(v) && v.every(x => x === ''))
       ? '<span aria-hidden="true">—</span><span class="visually-hidden">not set</span>'
       : escapeHtml(v);
     tr.innerHTML = `<td class="mono">${escapeHtml(k)}</td><td>${cell}</td>`;
@@ -1270,8 +1270,13 @@ function renderConfigTable({config: cfg, durations}) {
   function traverse(o, prefix) {
     for (const [k, v] of Object.entries(o)) {
       if (k.endsWith('Jobs') && v !== null && typeof v === 'object' && !Array.isArray(v)) continue;
-      if (v === null || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0)) continue;
-      if (typeof v === 'object' && !Array.isArray(v)) { traverse(v, prefix + k + '.'); }
+      // null is an unset option (a nil list, an unset *bool): it gets a
+      // "not set" row like an empty value. Two kinds of null are no
+      // option: a job collection stripJobs has nulled, and the webhook
+      // manager, a runtime object (empty when set, null when not).
+      if (v === null && (k.endsWith('Jobs') || prefix + k === 'WebhookConfigs.Manager')) continue;
+      if (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0) continue;
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) { traverse(v, prefix + k + '.'); }
       else { addRow(prefix + k, v); }
     }
   }
@@ -1524,15 +1529,24 @@ logoutBtn.addEventListener('click', async () => {
    (X-Error-Field) or null, and a network error, with null. When it
    returns true it has shown the message itself, and apiPost shows no
    toast. */
-async function apiPost(url, body, {onError} = {}) {
+async function apiPost(url, body, {onError, timeoutMs} = {}) {
   let resp;
   try {
     resp = await fetch(url, {
       method: 'POST',
       body: JSON.stringify(body),
-      headers: {'Content-Type': 'application/json', 'X-Origin': 'web'}
+      headers: {'Content-Type': 'application/json', 'X-Origin': 'web'},
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
     });
   } catch (err) {
+    // No answer in time: the request may still have reached the server
+    // and taken effect, so the message must not say it failed.
+    if (err?.name === 'TimeoutError') {
+      const message = `No answer from the server within ${timeoutMs / 1000} seconds. ` +
+        'The request may still have taken effect; the next refresh shows whether it did.';
+      if (!onError?.(message, null, {timedOut: true})) toast.error(message);
+      return false;
+    }
     // fetch itself rejected (network drop, daemon restarting): without
     // this the rejection escapes every caller unhandled and the user
     // gets no feedback at all.
@@ -1692,8 +1706,43 @@ const JUST_SAVED_MS = 6000;
 let justSaved = null;
 
 /* ── Form: submit ── */
+/* One save at a time: a double click or Enter during a save used to send
+   a second request, refused because the first had created the job. The
+   button shows the save as busy (aria-busy, Pico's spinner) and stays
+   focusable (aria-disabled, not disabled, which would drop its focus).
+   The wait is bounded, so a request that hangs cannot block every later
+   save without a word. */
+const SAVE_TIMEOUT_MS = 30000;
+let saving = false;
+// The form state the running save started from: a submit from a form
+// changed since (another job opened, more typed) is not a double click
+// and is told why nothing happens.
+let savingState = 0;
+function setSaving(on) {
+  saving = on;
+  const btn = document.getElementById('formSubmitBtn');
+  if (on) {
+    btn.setAttribute('aria-busy', 'true');
+    btn.setAttribute('aria-disabled', 'true');
+  } else {
+    btn.removeAttribute('aria-busy');
+    btn.removeAttribute('aria-disabled');
+  }
+}
 document.getElementById('jobForm').addEventListener('submit', async e => {
   e.preventDefault();
+  if (saving) {
+    if (formState !== savingState) toast.info('A save is still in progress. Submit again when it has finished.');
+    return;
+  }
+  setSaving(true);
+  try {
+    await saveJob();
+  } finally {
+    setSaving(false);
+  }
+});
+async function saveJob() {
   // While editing, the name field is read-only and the job keeps its
   // identity — the API has no rename, and posting a changed name to
   // /create would silently fork a duplicate job.
@@ -1717,24 +1766,41 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // deliberately resumed mid-edit.
   clearFieldErrors();
   const state = formState;
+  savingState = state; // after clearFieldErrors(), which counts as a change
   const form = document.getElementById('jobForm');
-  // A refusal for a form the user has left (its panel is hidden, so it has
-  // no offsetParent), changed, cleared or filled with another job meanwhile
-  // comes as a toast that names the job it is about.
+  // The form has been left, changed, cleared or filled with another job
+  // since the submit (a left panel is hidden, so it has no offsetParent).
+  const stale = () => state !== formState || form.offsetParent === null;
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
-    {onError: (message, field) => {
-      const stale = state !== formState || form.offsetParent === null;
-      // Not shown at a field: apiPost shows the message as a toast.
-      if (!stale) return showFieldError(field, message);
-      // A name of any length can reach here (the server refuses one over
-      // 256 bytes); cut by code points, so no surrogate pair is split.
+    {timeoutMs: SAVE_TIMEOUT_MS, onError: (message, field, {timedOut} = {}) => {
+      // A create may have gone through: a second one would be refused.
+      if (timedOut) message += ' Check the Jobs list before you save again.';
+      // Not shown at a field: shown as a toast here, since apiPost's own
+      // toast would lose the sentence added above.
+      if (!stale()) {
+        if (!showFieldError(field, message)) toast.error(message);
+        return true;
+      }
+      // A refusal for a form the user has moved on from comes as a toast
+      // that names the job it is about. A name of any length can reach
+      // here (the server refuses one over 256 bytes); cut by code points,
+      // so no surrogate pair is split.
       const chars = [...name];
       const shown = chars.length > 60 ? chars.slice(0, 59).join('') + '…' : name;
-      toast.error(`Job "${shown}" was not ${done}: ${message}`);
+      toast.error(timedOut ? `Job "${shown}": ${message}` : `Job "${shown}" was not ${done}: ${message}`);
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${done}.`);
+  // The user changed the form or opened another job meanwhile: the form
+  // and the tab are theirs now, so only the job list is refreshed. A form
+  // that still creates the job just created now edits it, or its next
+  // submit would be refused as a duplicate.
+  if (state !== formState) {
+    if (!editing && document.getElementById('jobName').value === name) editAsSaved(name);
+    void refresh();
+    return;
+  }
   const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
   // Also unmarked when no refresh re-renders the table in that time; a
   // later save keeps its own mark.
@@ -1744,6 +1810,12 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   }, JUST_SAVED_MS);
   editing = null;
   resetForm();
+  // The user left the form for another tab: the form is cleared for the
+  // next job, and the user stays where they went.
+  if (form.offsetParent === null) {
+    void refresh();
+    return;
+  }
   switchTab('jobs');
   // The submit button is hidden with its tab: focus goes to the Jobs tab
   // now and to the job's row once the refresh has rendered it.
@@ -1763,7 +1835,7 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
       pendingJobFocus = null;
     }
   }
-});
+}
 
 /* role="switch" overrides the input's implicit checkbox role, and with it
    the state the browser would have exposed on its own — so aria-checked
@@ -1820,6 +1892,15 @@ function editJob(name) {
   document.getElementById('jobSchedule').focus();
 }
 
+/* The form keeps what the user typed but switches to editing the job it
+   just created: a read-only name and Update. */
+function editAsSaved(name) {
+  editing = name;
+  const nameEl = document.getElementById('jobName');
+  nameEl.readOnly = true;
+  nameEl.dataset.customTooltip = 'Job name cannot be changed';
+  updateFormChrome();
+}
 function resetForm() {
   document.getElementById('jobForm').reset();
   // form.reset() restores .checked but not the ARIA mirror below.
