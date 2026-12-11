@@ -357,7 +357,7 @@ func (s *Server) routes(hc *HealthChecker, ui http.Handler) []route {
 
 	// Registered with auth on or off: the UI asks it on every load, and
 	// without auth a 404 there showed as an error in the browser console.
-	// The handler answers {"authEnabled": false} when auth is off.
+	// The handler answers {"authEnabled": false, "authenticated": true} when auth is off.
 	rs = append(rs,
 		route{pathAPIAuthStatus, http.HandlerFunc(s.authStatusHandler), true},
 		route{"/api/jobs/removed", http.HandlerFunc(s.removedJobsHandler), false},

@@ -1260,9 +1260,6 @@ const toast = (() => {
   // Where focus was before the user moved to Dismiss; it goes back there
   // when the button leaves view, not to <body>.
   let returnTo = null;
-  // Counts the toasts shown, so a caller can tell whether the one on
-  // screen is still its own.
-  let shown = 0;
   // Moves the toast to the other edge while it would cover the control
   // that has focus.
   function stepAside(target) {
@@ -1344,17 +1341,12 @@ const toast = (() => {
     announce(kind === 'error' ? liveAlert : liveStatus, message);
     clearTimeout(timer);
     if (!sticky) timer = setTimeout(hide, duration ?? 3500);
-    return ++shown;
   }
   return {
     show,
     info: (m) => show(m, {kind: 'info'}),
     success: (m) => show(m, {kind: 'success'}),
-    error: (m) => show(m, {kind: 'error'}),
-    // The id of the toast on screen, 0 when none is.
-    current: () => (el?.classList.contains('visible') ? shown : 0),
-    // Hides the toast only while it is still the one with this id.
-    dismiss: (id) => { if (id && id === shown) hide(); }
+    error: (m) => show(m, {kind: 'error'})
   };
 })();
 
@@ -1593,17 +1585,15 @@ function showFieldError(field, message) {
   if (!id) return false;
   const input = document.getElementById(id);
   // The name is read-only while editing, so it cannot be the field to fix;
-  // a form the user has left meanwhile shows nothing, so the toast has to.
-  if (input.readOnly || !input.checkVisibility()) return false;
+  // a form the user has left meanwhile (its tab panel is hidden, so the
+  // input has no offsetParent) shows nothing, so the toast has to.
+  if (input.readOnly || input.offsetParent === null) return false;
   const err = document.getElementById(id + 'Error');
   err.textContent = message;
   err.hidden = false;
   input.setAttribute('aria-invalid', 'true');
   input.setAttribute('aria-describedby', `${id}Error ${id}Hint`);
   input.focus();
-  // An error toast from an earlier attempt of this form would contradict
-  // the field; any other toast stays.
-  toast.dismiss(formErrorToast);
   return true;
 }
 function clearFieldError(id) {
@@ -1627,16 +1617,10 @@ Object.values(FIELD_INPUTS).forEach((id) => {
    by the first render after JUST_SAVED_MS. */
 const JUST_SAVED_MS = 6000;
 let justSaved = null;
-// A second submit while one is in flight (a double click) is dropped: it
-// would be refused as a duplicate and answer into the emptied form.
-let submitting = false;
-// The error toast the form's last failed attempt showed, if any.
-let formErrorToast = 0;
 
 /* ── Form: submit ── */
 document.getElementById('jobForm').addEventListener('submit', async e => {
   e.preventDefault();
-  if (submitting) return;
   // While editing, the name field is read-only and the job keeps its
   // identity — the API has no rename, and posting a changed name to
   // /create would silently fork a duplicate job.
@@ -1657,21 +1641,9 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   // second, non-atomic request and would re-pause a job another tab had
   // deliberately resumed mid-edit.
   clearFieldErrors();
-  const before = toast.current();
-  submitting = true;
-  let ok;
-  try {
-    ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
-      {onFieldError: showFieldError});
-  } finally {
-    submitting = false;
-  }
-  if (!ok) {
-    // Keep the form as-is so the user can correct and retry.
-    const now = toast.current();
-    if (now !== before) formErrorToast = now;
-    return;
-  }
+  const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
+    {onFieldError: showFieldError});
+  if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${editing ? 'updated' : 'created'}.`);
   const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
   // Also unmarked when no refresh re-renders the table in that time; a

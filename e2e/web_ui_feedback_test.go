@@ -62,7 +62,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	}
 	// The next request to /api/jobs/ goes through wrap, an async function
 	// body over (u, o, f) that must return the response; done reports when
-	// it has finished, n counts it and every later one.
+	// it has finished.
 	stubNextJobRequest := func(t *testing.T, wrap string) {
 		t.Helper()
 		js := fmt.Sprintf(`(() => { const f = (window.__fetch ??= window.fetch); window.__jobReq = {n: 0, done: false};
@@ -104,16 +104,6 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		chromedp.SendKeys(chromedp.CSS(`#jobName`), job),
 		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "every tuesday"),
 		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
-	)
-	if err != nil {
-		t.Fatalf("fill the form: %v", err)
-	}
-	// A first attempt fails on the network: an error toast. The field error
-	// of the next attempt replaces it.
-	stubNextJobRequest(t, `throw new TypeError('offline');`)
-	err = chromedp.Do(ctx,
-		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
-		chromedp.WaitVisible(chromedp.CSS(`#notice.visible.error`)),
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.WaitVisible(chromedp.CSS(`#jobScheduleError`)),
 	)
@@ -125,9 +115,6 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		document.getElementById('jobScheduleError').textContent].join('|')`)
 	if !strings.HasPrefix(got, "jobSchedule|true|invalid schedule: ") {
 		t.Fatalf("after a refused schedule: focus|aria-invalid|message = %q, want the Schedule field marked and focused with the parser's reason", got)
-	}
-	if got = read("read the toast", `String(!!document.querySelector('#notice.visible'))`); got != "false" {
-		t.Error("the earlier error toast stays on screen next to the field error")
 	}
 
 	// Editing the marked field clears its error (the input event).
@@ -189,13 +176,8 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		i.value = '@hourly'; i.dispatchEvent(new Event('input')); })()`)); err != nil {
 		t.Fatalf("set the schedule: %v", err)
 	}
-	// A double click sends one request: the second would answer "already
-	// exists" into the emptied form.
-	stubNextJobRequest(t, `return f(u, o);`)
-	sx, sy := center(`#formSubmitBtn`)
 	err = chromedp.Do(ctx,
-		chromedp.MouseClickXY(sx, sy),
-		chromedp.MouseClickXY(sx, sy, chromedp.ClickCount(2)),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody tr.just-saved`)),
 		// The toast fills its live region 50 ms after it clears it, so a
 		// repeated message is announced again.
@@ -208,10 +190,6 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		document.getElementById('liveStatus').textContent`)
 	if want := job + `|Job "` + job + `" created.`; got != want {
 		t.Fatalf("after a save: marked row|announcement = %q, want %q", got, want)
-	}
-	waitJobRequest(t)
-	if got = read("count the requests", `String(window.__jobReq.n)`); got != "1" {
-		t.Errorf("a double click on Create sent %s requests, want 1", got)
 	}
 
 	del := fmt.Sprintf(`#jobs tbody button[data-action="delete"][data-job=%q]`, job)
