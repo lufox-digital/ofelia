@@ -23,14 +23,35 @@ function storePref(key, value) {
 }
 
 /* ── Tabs ── */
-document.querySelectorAll('.tabs button').forEach(btn => {
+/* ARIA tablist pattern: only the selected tab is in the Tab order
+   (roving tabindex); Left/Right move between tabs and Home/End jump to
+   the ends, selecting the tab they land on. */
+const tabButtons = Array.from(document.querySelectorAll('.tabs button'));
+tabButtons.forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tabs button').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected','false'); });
+    tabButtons.forEach(b => {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+      b.tabIndex = -1;
+    });
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
     btn.setAttribute('aria-selected','true');
+    btn.tabIndex = 0;
     document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
   });
+});
+document.querySelector('.tabs').addEventListener('keydown', (e) => {
+  const i = tabButtons.indexOf(e.target);
+  // With Ctrl, Alt or Meta the keys are browser and screen-reader
+  // shortcuts (Alt+ArrowLeft is Back), not tab navigation.
+  if (i < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+  const last = tabButtons.length - 1;
+  const next = { ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  tabButtons[next].click();
+  tabButtons[next].focus();
 });
 
 function switchTab(name) {
@@ -116,11 +137,17 @@ function escapeHtml(str) {
 }
 
 /* Every status dot goes through this one helper so a markup change
-   (class, attribute, aria) lands everywhere at once. */
+   (class, attribute, aria) lands everywhere at once. The dot is a
+   picture of the state; the state's word sits next to it as text that
+   only assistive technology reads (WCAG 1.1.1, 1.4.1), because the
+   tooltip on a span that cannot take focus reaches neither keyboard nor
+   screen-reader users. */
 function dotSpan(state, tip) {
   // tip is escaped here (not at call sites) so a future caller passing
   // server-derived text cannot become an injection point.
-  return `<span class="dot dot-${state}" data-custom-tooltip="${escapeHtml(tip)}"></span>`;
+  const eTip = escapeHtml(tip);
+  return `<span class="dot dot-${state}" aria-hidden="true" data-custom-tooltip="${eTip}"></span>` +
+    `<span class="visually-hidden">${eTip}</span>`;
 }
 function statusDot(failed, skipped) {
   if (failed) return dotSpan('fail', 'Failed');
@@ -129,6 +156,15 @@ function statusDot(failed, skipped) {
 }
 
 /* ── Tooltip ── */
+/* Focus that the page puts back by itself (after a rebuild, after a dialog
+   closed) is not the user arriving on the control. The bubble comes back
+   then only for a keyboard user (:focus-visible), and not for the control
+   whose bubble the user dismissed with Escape. */
+let tooltipQuiet = false;
+function focusQuietly(el, opts) {
+  tooltipQuiet = true;
+  try { el.focus(opts); } finally { tooltipQuiet = false; }
+}
 /* One shared bubble for every [data-custom-tooltip] element, delegated so rows
    re-rendered by the 5s poll need no re-binding. position: fixed uses
    viewport coordinates, so the bubble is immune to overflow-clipping
@@ -142,8 +178,11 @@ function statusDot(failed, skipped) {
   // role + aria-describedby (set on the anchor while the bubble is up)
   // is what makes the text reachable at all: the reason an edit or
   // delete button is inert ("Managed by the INI config") lived only in
-  // data-custom-tooltip, which no screen reader reads.
+  // data-custom-tooltip, which no screen reader reads. Hidden while no
+  // bubble shows: an empty, nameless role="tooltip" in the tree is an
+  // error of its own (axe aria-tooltip-name).
   el.setAttribute('role', 'tooltip');
+  el.hidden = true;
   document.body.appendChild(el);
   let anchor = null;
 
@@ -157,9 +196,13 @@ function statusDot(failed, skipped) {
     // observe() again for the same node is a spec-guaranteed no-op
     // (the existing registration is reused), so no guard is needed.
     orphanWatch.observe(document.body, { childList: true, subtree: true });
-    const host = target.closest('dialog[open]') || document.body;
+    // Outside a dialog the bubble lives in <main>, so it sits inside a
+    // landmark like the rest of the content (position: fixed makes the
+    // parent irrelevant for placement).
+    const host = target.closest('dialog[open]') || document.querySelector('main');
     if (el.parentElement !== host) host.appendChild(el);
     el.textContent = target.dataset.customTooltip;
+    el.hidden = false;
     el.classList.add('visible');
     const r = target.getBoundingClientRect();
     el.style.left = '0px';
@@ -177,6 +220,7 @@ function statusDot(failed, skipped) {
     if (anchor) anchor.removeAttribute('aria-describedby');
     anchor = null;
     el.classList.remove('visible');
+    el.hidden = true;
     orphanWatch.disconnect();
   }
   // The 5s poll rebuilds table rows via innerHTML; if that destroys the
@@ -189,8 +233,17 @@ function statusDot(failed, skipped) {
     if (t) show(t);
     else if (anchor) hide();
   });
+  // "job/action" of the control whose bubble Escape dismissed; a rebuild
+  // replaces the node, so the node itself cannot be kept.
+  let dismissed = null;
+  const keyOf = (t) => (t.dataset.job ? t.dataset.job + '/' + t.dataset.action : null);
   document.addEventListener('focusin', (e) => {
     const t = e.target.closest('[data-custom-tooltip]');
+    if (tooltipQuiet) {
+      if (!t || !e.target.matches(':focus-visible') || (keyOf(t) !== null && keyOf(t) === dismissed)) return;
+    } else {
+      dismissed = null;
+    }
     if (t) show(t);
   });
   document.addEventListener('focusout', hide);
@@ -201,7 +254,9 @@ function statusDot(failed, skipped) {
   // default-prevented, so the history dialog still closes on the same
   // key press rather than needing a second one.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hide();
+    if (e.key !== 'Escape') return;
+    if (anchor) dismissed = keyOf(anchor);
+    hide();
   });
   // Pointer left the window entirely: no further mouseover will fire,
   // so hide explicitly (relatedTarget is null only on window exit).
@@ -293,6 +348,9 @@ function applyTheme(t) {
     document.documentElement.dataset.theme = t;
   }
   themeBtn.textContent = themeText[t];
+  // The accessible name contains the visible word (WCAG 2.5.3), so a
+  // speech user saying "click Light" reaches the button.
+  themeBtn.setAttribute('aria-label', 'Theme: ' + themeText[t]);
   themeBtn.dataset.customTooltip = 'Theme: ' + themeText[t];
 }
 themeBtn.addEventListener('click', () => {
@@ -329,6 +387,7 @@ function applyDensity(d) {
   document.body.classList.toggle('compact', effective === 'compact');
   document.documentElement.classList.remove('compact-early');
   densityBtn.textContent = densityText[d];
+  densityBtn.setAttribute('aria-label', 'Density: ' + densityText[d]);
   densityBtn.dataset.customTooltip = 'Density: ' + densityText[d] + (d === 'auto' ? ' (' + effective + ')' : '');
 }
 densityBtn.addEventListener('click', () => {
@@ -438,10 +497,15 @@ function originTooltip(origin, configOwned) {
   return `Created via the ${origin === 'web' ? 'web UI' : 'API'}`;
 }
 
-/* The show/hide control for a run's output subrow. */
-function outputToggle(key, isOpen) {
-  const label = isOpen ? 'hide' : 'view';
-  return `<button type="button" class="toggle-output" data-action="toggle-output" data-key="${key}">${label}</button>`;
+/* The show/hide control for a run's output subrow. The visible word
+   stays short; the hidden rest of the name says which run it belongs to,
+   and aria-expanded/aria-controls expose the state and the subrow it
+   opens. when is already escaped by the caller. */
+function outputToggle(key, isOpen, subrowId, when) {
+  return `<button type="button" class="toggle-output" data-action="toggle-output" data-key="${key}"` +
+    ` aria-expanded="${isOpen}" aria-controls="${subrowId}">` +
+    `<span class="toggle-label">${isOpen ? 'hide' : 'view'}</span>` +
+    `<span class="visually-hidden"> output of run ${when}</span></button>`;
 }
 
 /* ── Jobs table (merged: active + disabled) ── */
@@ -558,13 +622,72 @@ function setJobs(active, disabled) {
     ...disabled.map(j => ({...j, _disabled: true}))
   ];
   document.getElementById('badgeJobs').textContent = jobsCache.length;
-  document.getElementById('jobCount').textContent = `${active.length} active` + (disabled.length ? ` · ${disabled.length} disabled` : '');
+  document.getElementById('jobCount').textContent = `${active.length} active` + (disabled.length ? ` · ${disabled.length} paused` : '');
   renderJobs();
+}
+
+/* Keyboard focus inside the jobs table survives the rebuild below. The
+   5s poll replaces every row whenever the data changed (any job that
+   runs), and focus on a removed node falls back to <body>: a keyboard
+   user lost their place every few seconds, and after a delete or a
+   closed history dialog focus had nowhere to go. The focused control is
+   remembered by job name and action (data attributes, never an
+   interpolated selector) and by row index, so a vanished job hands
+   focus to the row that took its place. */
+let pendingJobFocus = null; // job name to focus once its row exists (after create/update)
+function captureJobsFocus(tbody) {
+  const a = document.activeElement;
+  if (!a || !tbody.contains(a)) return null;
+  const btn = a.closest('button[data-job]');
+  if (!btn) return null;
+  const tr = btn.closest('tr');
+  return { job: btn.dataset.job, action: btn.dataset.action, index: Array.prototype.indexOf.call(tbody.rows, tr) };
+}
+function jobButtons(tbody, job) {
+  return Array.from(tbody.querySelectorAll('button[data-job]')).filter(b => b.dataset.job === job);
+}
+function focusJobName(job, scroll) {
+  const tbody = document.querySelector('#jobs tbody');
+  const btn = jobButtons(tbody, job).find(b => b.dataset.action === 'history');
+  if (!btn) return false;
+  focusQuietly(btn, { preventScroll: !scroll });
+  if (scroll) btn.closest('tr').scrollIntoView({ block: 'nearest' });
+  return true;
+}
+function restoreJobsFocus(tbody, f) {
+  const at = document.activeElement;
+  // Only while focus is still where the save left it: a search keystroke
+  // or a sort click during the save's refresh renders too.
+  if (pendingJobFocus !== null && (at === document.body || at?.id === 'btn-jobs')) {
+    const found = focusJobName(pendingJobFocus, true);
+    // Rendered, or in the data but hidden by the search or the failing
+    // filter: either way the wait is over.
+    if (found || jobByName(pendingJobFocus)) pendingJobFocus = null;
+    if (found) return;
+  }
+  if (!f) return;
+  const same = jobButtons(tbody, f.job);
+  if (same.length) {
+    // Pause turns into Resume and back: fall back to the job's name.
+    focusQuietly(same.find(b => b.dataset.action === f.action) || same.find(b => b.dataset.action === 'history') || same[0],
+      { preventScroll: true });
+    return;
+  }
+  const rows = Array.from(tbody.rows).filter(r => r.dataset.jobName);
+  if (rows.length === 0) { document.getElementById('btn-jobs').focus(); return; }
+  const next = rows[Math.min(f.index, rows.length - 1)].querySelector('button.job-name');
+  if (next) focusQuietly(next, { preventScroll: true });
 }
 
 function renderJobs() {
   if (jobsCache === null) return;
   const tbody = document.querySelector('#jobs tbody');
+  const focus = captureJobsFocus(tbody);
+  renderJobRows(tbody);
+  restoreJobsFocus(tbody, focus);
+}
+
+function renderJobRows(tbody) {
   tbody.innerHTML = '';
 
   if (jobsCache.length === 0) {
@@ -624,7 +747,7 @@ function renderJobs() {
 /* Status dot. Running beats disabled beats the last run's outcome. */
 function jobStatusDot(j) {
   if (j.running) return dotSpan('running', 'Running now');
-  if (j._disabled) return dotSpan('disabled', 'Disabled');
+  if (j._disabled) return dotSpan('disabled', 'Paused');
   if (j.lastRun) return statusDot(j.lastRun.failed, j.lastRun.skipped);
   return dotSpan('none', 'Never run');
 }
@@ -648,17 +771,33 @@ function lastRunCells(j) {
 function jobNameCell(j, eName, configOwned) {
   const originTitle = originTooltip(j.origin, configOwned);
   const tooltipAttr = originTitle ? ` data-custom-tooltip="${escapeHtml(originTitle)}"` : '';
-  const nameText = j._disabled ? `<s class="disabled-text">${eName}</s>` : eName;
-  return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>${nameText}</button>`;
+  if (!j._disabled) {
+    return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>${eName}</button>`;
+  }
+  // Paused: strikethrough plus a text badge, so the state is not carried
+  // by styling alone.
+  return `<button type="button" class="job-name" data-action="history" data-job="${eName}"${tooltipAttr}>` +
+    `<s class="disabled-text">${eName}</s></button><span class="state-badge">Paused</span>`;
 }
 
-/* Result sparkline: one square per recent run, oldest first. */
+/* Result sparkline: one bar per recent run, oldest first. The bars are
+   one image to assistive technology, named with the counts the colours
+   and heights show. */
 function sparkCell(j) {
-  const spark = (j.recentRuns || []).map(r => {
+  const runs = j.recentRuns || [];
+  if (runs.length === 0) return '';
+  const counts = { ok: 0, failed: 0, skipped: 0 };
+  const spark = runs.map(r => {
     const state = runState(r);
+    counts[state]++;
     return `<i class="${SPARK_CLASS[state]}" data-custom-tooltip="${escapeHtml(formatTime(r.date))} · ${state}"></i>`;
   }).join('');
-  return spark ? `<span class="spark">${spark}</span>` : '';
+  return `<span class="spark" role="img" aria-label="${sparkLabel(runs.length, counts)}">${spark}</span>`;
+}
+function sparkLabel(total, counts) {
+  const parts = [`${counts.ok} succeeded`, `${counts.failed} failed`];
+  if (counts.skipped) parts.push(`${counts.skipped} skipped`);
+  return `Last ${total} ${total === 1 ? 'run' : 'runs'}: ${parts.join(', ')}`;
 }
 
 /* Last / avg / max over the recent completed runs (skipped excluded) — a
@@ -686,11 +825,11 @@ function actionsCell(j, eName, configOwned) {
     ` data-custom-tooltip="${escapeHtml(inert ? ownedTitle : label)}"` +
     (inert ? ' aria-disabled="true"' : '') + `>${icon}</button>`;
   const buttons = j._disabled
-    ? [btn('enable', 'Enable', ICONS.enable, false),
+    ? [btn('enable', 'Resume', ICONS.enable, false),
        btn('edit', 'Edit', ICONS.edit, configOwned)]
     : [btn('run', 'Run', ICONS.run, false),
        btn('edit', 'Edit', ICONS.edit, configOwned),
-       btn('disable', 'Disable', ICONS.pause, false),
+       btn('disable', 'Pause', ICONS.pause, false),
        btn('delete', 'Delete', ICONS.trash, configOwned)];
   return `<div class="actions">${buttons.join('')}</div>`;
 }
@@ -855,7 +994,7 @@ function renderHistory() {
     return;
   }
   const frag = document.createDocumentFragment();
-  historySort.apply(historyCache).forEach(e => {
+  historySort.apply(historyCache).forEach((e, i) => {
     const row = document.createElement('tr');
     const dot = statusDot(e.failed, e.skipped);
     const err = escapeHtml(e.error || '');
@@ -864,9 +1003,11 @@ function renderHistory() {
     const hasOut = stdout || stderr;
     const key = escapeHtml(String(e.date));
     const isOpen = openOutputs.has(String(e.date));
-    const output = hasOut ? outputToggle(key, isOpen) : '';
+    const when = escapeHtml(formatTime(e.date));
+    const subrowId = `history-output-${i}`;
+    const output = hasOut ? outputToggle(key, isOpen, subrowId, when) : '';
     if (isOpen) row.classList.add('selected');
-    row.innerHTML = `<td>${dot}</td><td>${escapeHtml(formatTime(e.date))}</td><td>${formatDuration(e.duration)}</td>` +
+    row.innerHTML = `<td>${dot}</td><td>${when}</td><td>${formatDuration(e.duration)}</td>` +
       `<td class="wrap">${err}</td><td>${output}</td>`;
     frag.appendChild(row);
     // Output lives in a full-width subrow so expanding it never changes the
@@ -879,6 +1020,7 @@ function renderHistory() {
     const stderrBlock = stderr ? `<pre class="stderr">${stderr}</pre>` : '';
     const sub = document.createElement('tr');
     sub.className = 'output-row' + (isOpen ? ' open' : '');
+    sub.id = subrowId;
     sub.dataset.key = String(e.date);
     // Empty first cell keeps the output aligned with the Date column.
     sub.innerHTML = `<td></td><td colspan="4">${stdoutBlock}${stderrBlock}</td>`;
@@ -938,7 +1080,8 @@ document.querySelector('#history tbody').addEventListener('click', (e) => {
   if (!sub?.classList.contains('output-row')) return;
   const open = sub.classList.toggle('open');
   row.classList.toggle('selected', open);
-  btn.textContent = open ? 'hide' : 'view';
+  btn.querySelector('.toggle-label').textContent = open ? 'hide' : 'view';
+  btn.setAttribute('aria-expanded', String(open));
 });
 
 function closeHistory() {
@@ -950,6 +1093,7 @@ function closeHistory() {
    event, so the state cleanup lives there once. */
 const historyModal = document.getElementById('historyModal');
 historyModal.addEventListener('close', () => {
+  const closedJob = selectedJob;
   selectedJob = null;
   // Release the run payloads: a chatty job's history holds megabytes of
   // stdout/stderr, and reopening always refetches — keeping the cache
@@ -977,6 +1121,13 @@ historyModal.addEventListener('close', () => {
   historyTbody.innerHTML = '';
   delete historyTbody.dataset.job;
   document.querySelectorAll('#jobs tbody tr').forEach(r => r.classList.remove('selected'));
+  // The browser returns focus to the element that opened the dialog, but
+  // the poll has usually rebuilt the rows by now, so that button is gone
+  // and focus would land on <body>. Hand it to the job's current name
+  // button instead (also when the dialog was opened by a mouse click on
+  // the row), or to the Jobs tab when the job's row is not shown: it left
+  // the table, or the search or the Failing filter hides it.
+  if (closedJob !== null && !focusJobName(closedJob, false)) document.getElementById('btn-jobs').focus();
 });
 historyModal.addEventListener('click', (e) => {
   // A click on the dialog element itself is the backdrop; clicks inside
@@ -1059,21 +1210,104 @@ function renderConfigTable(cfg) {
 /* ── Toast ── */
 /* Reusable bottom-right notice: toast.success(msg), toast.error(msg),
    toast.info(msg), or toast.show(msg, {kind, duration}). One element,
-   the latest message wins; errors stay visible longer by default. */
+   the latest message wins. Success and info fade after a few seconds;
+   an error stays until it is dismissed or replaced, so nobody has to
+   read it against a timer. The message is also written to one of the
+   two live regions in layout.html (polite status, assertive alert):
+   those exist from page load, which is what makes screen readers
+   announce a change in them (WCAG 4.1.3). */
 const toast = (() => {
+  const liveStatus = document.getElementById('liveStatus');
+  const liveAlert = document.getElementById('liveAlert');
   let el = null;
+  let text = null;
+  let closeBtn = null;
   let timer = null;
-  function show(message, {kind = 'info', duration} = {}) {
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'notice';
-      document.body.appendChild(el);
+  let announceTimer = null;
+  // Where focus was before the user moved to Dismiss; it goes back there
+  // when the button leaves view, not to <body>.
+  let returnTo = null;
+  // Moves the toast to the other edge while it would cover the control
+  // that has focus.
+  function stepAside(target) {
+    if (!target || target === document.body || el.contains(target)) return;
+    const a = target.getBoundingClientRect(), b = el.getBoundingClientRect();
+    // While it fades in, the box still sits lower by its transform; compare
+    // the place where it settles.
+    const lift = new DOMMatrix(getComputedStyle(el).transform).m42;
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom - lift && b.top - lift < a.bottom) el.classList.toggle('top');
+  }
+  function returnFocus() {
+    // Scroll back to the origin only for a keyboard user; a mouse user may
+    // have scrolled away from it on purpose.
+    const opts = { preventScroll: !closeBtn.matches(':focus-visible') };
+    if (returnTo?.isConnected) { focusQuietly(returnTo, opts); return; }
+    // A row button the poll rebuilt meanwhile: its successor, if the job is
+    // still there; otherwise the selected tab.
+    if (returnTo?.dataset?.job) {
+      const tbody = document.querySelector('#jobs tbody');
+      const same = jobButtons(tbody, returnTo.dataset.job);
+      // Pause turns into Resume and back: fall back to the job's name.
+      const next = same.find(b => b.dataset.action === returnTo.dataset.action) || same.find(b => b.dataset.action === 'history');
+      if (next) { focusQuietly(next, opts); return; }
     }
-    el.textContent = message;
-    el.className = `visible ${kind}`;
+    document.querySelector('.tabs [aria-selected="true"]').focus(opts);
+  }
+  function hide() {
     clearTimeout(timer);
-    timer = setTimeout(() => el.classList.remove('visible'),
-      duration ?? (kind === 'error' ? 6000 : 3500));
+    el?.classList.remove('visible');
+  }
+  function build() {
+    el = document.createElement('div');
+    el.id = 'notice';
+    text = document.createElement('span');
+    closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'notice-close';
+    closeBtn.textContent = 'Dismiss';
+    // Focus coming back from another window has no relatedTarget: keep
+    // the origin recorded when the user first moved here.
+    closeBtn.addEventListener('focus', (e) => { if (e.relatedTarget) returnTo = e.relatedTarget; });
+    closeBtn.addEventListener('click', () => {
+      // A click that did not focus the button (Safari, Firefox on macOS)
+      // leaves focus where the user is working.
+      const hadFocus = document.activeElement === closeBtn;
+      hide();
+      if (hadFocus) returnFocus();
+    });
+    el.append(text, closeBtn);
+    // The toast steps aside from a control it would hide: it sits fixed
+    // over the last rows (SC 2.4.11).
+    document.addEventListener('focusin', (e) => {
+      if (el.classList.contains('visible')) stepAside(e.target);
+    });
+    // Inside <main> for the landmark structure; fixed positioning places it.
+    document.querySelector('main').appendChild(el);
+  }
+  function announce(region, message) {
+    // Emptied first and refilled on the next task, so the same message
+    // twice in a row is announced twice.
+    // A refill still pending from the previous toast is cancelled, or it
+    // would write the older message after this one was cleared.
+    clearTimeout(announceTimer);
+    liveStatus.textContent = '';
+    liveAlert.textContent = '';
+    announceTimer = setTimeout(() => { region.textContent = message; }, 50);
+  }
+  function show(message, {kind = 'info', duration} = {}) {
+    if (!el) build();
+    text.textContent = message;
+    // A new toast starts without the origin of an earlier one.
+    if (!el.classList.contains('visible')) returnTo = null;
+    el.className = `visible ${kind}`;
+    const sticky = kind === 'error' && duration === undefined;
+    if (!sticky && document.activeElement === closeBtn) returnFocus();
+    closeBtn.hidden = !sticky;
+    // Measured with Dismiss in place: it widens the box.
+    stepAside(document.activeElement);
+    announce(kind === 'error' ? liveAlert : liveStatus, message);
+    clearTimeout(timer);
+    if (!sticky) timer = setTimeout(hide, duration ?? 3500);
   }
   return {
     show,
@@ -1133,6 +1367,15 @@ const loginFailures = {
   429: 'Too many sign-in attempts. Wait a minute, then try again.'
 };
 
+// A failed attempt in the open dialog: the password is what to fix next,
+// and the submit button that had focus was disabled meanwhile. Only this
+// form's own failures move focus; a late 401 from another request must
+// not pull it out of the field the user is typing in.
+function loginFailed(message) {
+  showLogin(message);
+  loginForm.password.focus();
+  loginForm.password.select();
+}
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginSubmit.disabled = true;
@@ -1141,7 +1384,7 @@ loginForm.addEventListener('submit', async (e) => {
     // The CSRF token is single-use, so every attempt fetches a new one.
     const tokenResp = await fetch('/api/csrf-token');
     if (!tokenResp.ok) {
-      showLogin(`Sign-in failed (${tokenResp.status}).`);
+      loginFailed(`Sign-in failed (${tokenResp.status}).`);
       return;
     }
     const {csrf_token: csrfToken} = await tokenResp.json();
@@ -1152,7 +1395,7 @@ loginForm.addEventListener('submit', async (e) => {
       body: JSON.stringify({username, password: loginForm.password.value})
     });
     if (!resp.ok) {
-      showLogin(loginFailures[resp.status] || `Sign-in failed (${resp.status}).`);
+      loginFailed(loginFailures[resp.status] || `Sign-in failed (${resp.status}).`);
       return;
     }
     loginForm.password.value = '';
@@ -1162,7 +1405,7 @@ loginForm.addEventListener('submit', async (e) => {
     // network and HTTP failures itself.
     void refresh();
   } catch {
-    showLogin('Network error. Sign-in failed.');
+    loginFailed('Network error. Sign-in failed.');
   } finally {
     loginSubmit.disabled = false;
     loginSubmit.removeAttribute('aria-busy');
@@ -1287,7 +1530,24 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   editing = null;
   resetForm();
   switchTab('jobs');
-  void refresh();
+  // The submit button is hidden with its tab: focus goes to the Jobs tab
+  // now and to the job's row once the refresh has rendered it.
+  document.getElementById('btn-jobs').focus();
+  pendingJobFocus = name;
+  try {
+    await refresh();
+  } finally {
+    // That refresh did not render the jobs (identical payload, network
+    // error, sign-in needed): focus the row if it is there and focus is
+    // still where the save left it, and let the request expire, so a
+    // later poll cannot pull focus out of whatever the user does next.
+    // Only this save's own request: a later save may have replaced it.
+    if (pendingJobFocus === name) {
+      const at = document.activeElement;
+      if (at === document.body || at?.id === 'btn-jobs') focusJobName(name, true);
+      pendingJobFocus = null;
+    }
+  }
 });
 
 /* role="switch" overrides the input's implicit checkbox role, and with it
@@ -1339,6 +1599,9 @@ function editJob(name) {
   updateFormChrome();
   updateTypeFields();
   switchTab('form');
+  // The name is read-only while editing; the schedule is the first field
+  // an edit changes.
+  document.getElementById('jobSchedule').focus();
 }
 
 function resetForm() {
