@@ -445,6 +445,48 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Errorf("late refusal of a config-owned name = %q, want it to name the job", got)
 	}
 
+	// A late network failure names its job as well.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
+		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)),
+		chromedp.Sleep(300*time.Millisecond), // its fade-out
+		chromedp.Click(chromedp.CSS(`#formClearBtn`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), late+"-3"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); throw new TypeError('offline');`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+	)
+	if err != nil {
+		t.Fatalf("submit and leave the form: %v", err)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
+	}
+	waitJobRequest(t)
+	want = `Job "` + late + `-3" was not created: Network error — request failed.`
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); strings.HasPrefix(got, want) {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("late network failure: toast = %q, want %q", got, want)
+	}
+
+	// A name without break points wraps inside the toast.
+	got = read("show a long name", `(() => { toast.success('Job "' + 'x'.repeat(256) + '" created.');
+		const n = document.getElementById('notice'); return String(n.scrollWidth <= n.clientWidth); })()`)
+	if got != "true" {
+		t.Error("a 256-character job name runs past the toast's edge")
+	}
+
 	for _, d := range []time.Duration{
 		0, 999, 1500, 1234567, 1500 * time.Microsecond, 2*time.Second + 500*time.Millisecond,
 		10 * time.Second, 90 * time.Minute, 24 * time.Hour, -3 * time.Second,

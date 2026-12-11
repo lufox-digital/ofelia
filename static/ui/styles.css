@@ -448,6 +448,8 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
      accessibility tree instead of lingering there at opacity 0. */
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
 #notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
+/* A job name without break points (up to 256 characters) wraps inside. */
+#notice span { min-width: 0; overflow-wrap: anywhere; }
 /* An error stays until dismissed and its text can be selected and copied;
    the rest of the toast, and a transient toast entirely, lets clicks
    through to the rows beneath it. */

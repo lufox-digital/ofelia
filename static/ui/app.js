@@ -1457,9 +1457,11 @@ logoutBtn.addEventListener('click', async () => {
 });
 
 /* ── Actions ── */
-/* onError(message, field) is offered every refusal, with the request
-   field it names (X-Error-Field) or null; when it returns true it has
-   shown the message itself, and apiPost shows no toast. */
+/* onError(message, field) is offered every failure but a 401 (which
+   opens the sign-in): a refusal, with the request field it names
+   (X-Error-Field) or null, and a network error, with null. When it
+   returns true it has shown the message itself, and apiPost shows no
+   toast. */
 async function apiPost(url, body, {onError} = {}) {
   let resp;
   try {
@@ -1472,7 +1474,8 @@ async function apiPost(url, body, {onError} = {}) {
     // fetch itself rejected (network drop, daemon restarting): without
     // this the rejection escapes every caller unhandled and the user
     // gets no feedback at all.
-    toast.error('Network error — request failed.');
+    const message = 'Network error — request failed.';
+    if (!onError?.(message, null)) toast.error(message);
     return false;
   }
   if (resp.status === 401) {
@@ -1602,9 +1605,9 @@ function clearFieldError(id) {
   input.removeAttribute('aria-invalid');
   input.setAttribute('aria-describedby', id + 'Hint');
 }
-// Counts the times the form was cleared: each submit, edit and reset
-// starts a new state of the form, and an answer for an older one must
-// not mark fields that now show another job.
+// Counts changes to the form: each submit, edit, reset and user input
+// starts a new state of it, and an answer for an older one must not mark
+// fields that now show something else.
 let formState = 0;
 function clearFieldErrors() {
   formState++;
@@ -1658,8 +1661,7 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
     {onError: (message, field) => {
       const stale = state !== formState || form.offsetParent === null;
       if (!stale && field && showFieldError(field, message)) return true;
-      const shown = name.length > 60 ? name.slice(0, 59) + '…' : name;
-      toast.error(stale ? `Job "${shown}" was not ${done}: ${message}` : message);
+      toast.error(stale ? `Job "${name}" was not ${done}: ${message}` : message);
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
