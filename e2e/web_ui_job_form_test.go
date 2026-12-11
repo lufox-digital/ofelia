@@ -164,6 +164,28 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	}
 	waitFor("the update of b is confirmed", `document.getElementById('liveStatus').textContent === 'Job "e2e-form-b" updated.'`, 15*time.Second)
 
+	// A save that finishes after the user only went to another tab clears
+	// the form for the next job and leaves the user on that tab.
+	err = chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), "e2e-form-away"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo away"),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-config`)),
+		chromedp.Evaluate[chromedp.Void](`window.__release()`),
+	)
+	if err != nil {
+		t.Fatalf("save and go to the Config tab: %v", err)
+	}
+	waitFor("the create is confirmed", `document.getElementById('liveStatus').textContent === 'Job "e2e-form-away" created.'`, 15*time.Second)
+	got = read("read the form", `[document.getElementById('btn-config').getAttribute('aria-selected'),
+		document.getElementById('jobName').value, document.getElementById('formSubmitBtn').textContent].join('|')`)
+	if got != "true|"+"|Create Job" {
+		t.Fatalf("after a save while on another tab: config tab selected|name|button = %q, want the Config tab kept and the form cleared", got)
+	}
+
 	// 3. A save without an answer ends after the bounded wait.
 	err = chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),

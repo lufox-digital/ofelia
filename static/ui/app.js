@@ -1754,9 +1754,9 @@ async function saveJob() {
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${done}.`);
-  // The user has moved on (opened another job, typed on): the form and
-  // the tab are theirs now, so only the job list is refreshed.
-  if (stale()) {
+  // The user changed the form or opened another job meanwhile: the form
+  // and the tab are theirs now, so only the job list is refreshed.
+  if (state !== formState) {
     void refresh();
     return;
   }
@@ -1769,6 +1769,12 @@ async function saveJob() {
   }, JUST_SAVED_MS);
   editing = null;
   resetForm();
+  // The user left the form for another tab: the form is cleared for the
+  // next job, and the user stays where they went.
+  if (form.offsetParent === null) {
+    void refresh();
+    return;
+  }
   switchTab('jobs');
   // The submit button is hidden with its tab: focus goes to the Jobs tab
   // now and to the job's row once the refresh has rendered it.
