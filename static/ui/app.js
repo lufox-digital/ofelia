@@ -1661,7 +1661,11 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
     {onError: (message, field) => {
       const stale = state !== formState || form.offsetParent === null;
       if (!stale && field && showFieldError(field, message)) return true;
-      toast.error(stale ? `Job "${name}" was not ${done}: ${message}` : message);
+      // A name of any length can reach here (the server refuses one over
+      // 256 bytes); cut by code points, so no surrogate pair is split.
+      const chars = [...name];
+      const shown = chars.length > 60 ? chars.slice(0, 59).join('') + '…' : name;
+      toast.error(stale ? `Job "${shown}" was not ${done}: ${message}` : message);
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry

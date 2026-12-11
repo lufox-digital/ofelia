@@ -480,6 +480,52 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Errorf("late network failure: toast = %q, want %q", got, want)
 	}
 
+	// A late refusal of a name far over the limit names it shortened, so
+	// the toast and its Dismiss button stay on the screen.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
+		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)),
+		chromedp.Sleep(300*time.Millisecond), // its fade-out
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.Click(chromedp.CSS(`#formClearBtn`)),
+	)
+	if err != nil {
+		t.Fatalf("clear the form: %v", err)
+	}
+	read("type a very long name", `(document.getElementById('jobName').value = 'x'.repeat(2999) + '\u{1F600}', '')`)
+	err = chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	stubNextJobRequest(t, `await new Promise(r => { window.__release = r; }); return f(u, o);`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+	)
+	if err != nil {
+		t.Fatalf("submit and leave the form: %v", err)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
+		t.Fatalf("answer the held request: %v", err)
+	}
+	waitJobRequest(t)
+	want = `Job "` + strings.Repeat("x", 59) + `…" was not created: `
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); strings.HasPrefix(got, want) {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("late refusal of a long name: toast = %.120q, want prefix %q", got, want)
+	}
+	if got = read("check Dismiss is on screen", `(() => { const r = document.querySelector('#notice .notice-close').getBoundingClientRect();
+		return String(r.top >= 0 && r.bottom <= innerHeight); })()`); got != "true" {
+		t.Error("the toast for a long name pushes Dismiss off the screen")
+	}
+
 	// A name without break points wraps inside the toast.
 	got = read("show a long name", `(() => { toast.success('Job "' + 'x'.repeat(256) + '" created.');
 		const n = document.getElementById('notice'); return String(n.scrollWidth <= n.clientWidth); })()`)
