@@ -186,6 +186,36 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 		t.Fatalf("after a save while on another tab: config tab selected|name|button = %q, want the Config tab kept and the form cleared", got)
 	}
 
+	// A create that finishes while the user corrects the same form keeps
+	// the correction and turns the form into an edit of the new job.
+	err = chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), "e2e-form-typed"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo typed"),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), " again"),
+		chromedp.Evaluate[chromedp.Void](`window.__release()`),
+	)
+	if err != nil {
+		t.Fatalf("save and type on: %v", err)
+	}
+	waitFor("the create is confirmed", `document.getElementById('liveStatus').textContent === 'Job "e2e-form-typed" created.'`, 15*time.Second)
+	got = read("read the form", `[document.getElementById('jobCommand').value, String(document.getElementById('jobName').readOnly),
+		document.getElementById('formSubmitBtn').textContent].join('|')`)
+	if got != "echo typed again|true|Update Job" {
+		t.Fatalf("after a create while typing on: command|name read-only|button = %q, want the correction kept in an edit of the new job", got)
+	}
+	err = chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__hold = false`),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+	)
+	if err != nil {
+		t.Fatalf("save the correction: %v", err)
+	}
+	waitFor("the correction is saved as an update", `document.getElementById('liveStatus').textContent === 'Job "e2e-form-typed" updated.'`, 15*time.Second)
+
 	// 3. A save without an answer ends after the bounded wait.
 	err = chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),

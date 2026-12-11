@@ -1755,8 +1755,11 @@ async function saveJob() {
   if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${done}.`);
   // The user changed the form or opened another job meanwhile: the form
-  // and the tab are theirs now, so only the job list is refreshed.
+  // and the tab are theirs now, so only the job list is refreshed. A form
+  // that still creates the job just created now edits it, or its next
+  // submit would be refused as a duplicate.
   if (state !== formState) {
+    if (!editing && document.getElementById('jobName').value === name) editAsSaved(name);
     void refresh();
     return;
   }
@@ -1851,6 +1854,15 @@ function editJob(name) {
   document.getElementById('jobSchedule').focus();
 }
 
+/* The form keeps what the user typed but switches to editing the job it
+   just created: a read-only name and Update. */
+function editAsSaved(name) {
+  editing = name;
+  const nameEl = document.getElementById('jobName');
+  nameEl.readOnly = true;
+  nameEl.dataset.customTooltip = 'Job name cannot be changed';
+  updateFormChrome();
+}
 function resetForm() {
   document.getElementById('jobForm').reset();
   // form.reset() restores .checked but not the ARIA mirror below.
