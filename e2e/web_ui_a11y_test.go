@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/accessibility"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
@@ -96,6 +97,27 @@ func TestE2E_WebUI_A11yPage(t *testing.T) {
 	if !strings.Contains(got, "e2e-a11y-alpha") || !strings.Contains(got, "e2e-a11y-beta") || strings.Contains(got, "+1") {
 		t.Errorf("Next card as read = %q, want both job names and no bare +1", got)
 	}
+	// The names keep their case in the accessibility tree: Chrome applies
+	// the label's text-transform to the text it exposes, hidden text too.
+	var upper []string
+	err = chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		tree, err := cdp.Call(ctx, tg, accessibility.GetFullAXTree, accessibility.GetFullAXTreeParams{})
+		if err != nil {
+			return err
+		}
+		for _, n := range tree.Nodes {
+			if n.Name != nil && strings.Contains(string(n.Name.Value), "E2E-A11Y-") {
+				upper = append(upper, string(n.Name.Value))
+			}
+		}
+		return nil
+	}))
+	if err != nil {
+		t.Fatalf("read the accessibility tree: %v", err)
+	}
+	if len(upper) > 0 {
+		t.Errorf("job names exposed in capitals: %v", upper)
+	}
 
 	// The ring is a 2px outline 3px off the button (styles.css); it must
 	// fit inside the clip box of the tab bar. Measured at both widths where
@@ -178,14 +200,15 @@ func TestE2E_WebUI_OutputToggleKeepsFocus(t *testing.T) {
 		toggle  = `#history tbody button[data-action="toggle-output"]`
 		focused = `(() => { const a = document.activeElement;
 			return a && a.dataset && a.dataset.action === 'toggle-output' ? a.dataset.key : (a ? a.tagName : 'none'); })()`
-		runs = `document.querySelectorAll('#history tbody tr.output-row').length`
+		runs = `Array.from(document.querySelectorAll('#history tbody tr.output-row')).map(r => r.dataset.key).join(',')`
 	)
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody button.job-name`)),
 		chromedp.Click(chromedp.CSS(`#jobs tbody button.job-name`)),
 		chromedp.WaitVisible(chromedp.CSS(toggle)),
-		chromedp.Focus(chromedp.CSS(toggle)),
+		// The newest run, the last to leave the kept history (oldest first).
+		chromedp.Evaluate[chromedp.Void](`Array.from(document.querySelectorAll('`+toggle+`')).at(-1).focus()`),
 	)
 	if err != nil {
 		t.Fatalf("open the history: %v", err)
@@ -194,18 +217,18 @@ func TestE2E_WebUI_OutputToggleKeepsFocus(t *testing.T) {
 	if err != nil || before == "BODY" {
 		t.Fatalf("focus a toggle: %q, %v", before, err)
 	}
-	runsBefore, err := chromedp.Run(ctx, chromedp.Evaluate[int](runs))
+	runsBefore, err := chromedp.Run(ctx, chromedp.Evaluate[string](runs))
 	if err != nil {
 		t.Fatalf("count runs: %v", err)
 	}
 	// Long enough for a poll tick that brings new runs and rebuilds the rows.
 	time.Sleep(uiRefreshInterval + 2*time.Second)
-	runsAfter, err := chromedp.Run(ctx, chromedp.Evaluate[int](runs))
+	runsAfter, err := chromedp.Run(ctx, chromedp.Evaluate[string](runs))
 	if err != nil {
 		t.Fatalf("count runs: %v", err)
 	}
 	if runsAfter == runsBefore {
-		t.Fatalf("the history did not change (%d runs); the test needs a rebuild", runsAfter)
+		t.Fatalf("the history did not change (runs %s); the test needs a rebuild", runsAfter)
 	}
 	after, err := chromedp.Run(ctx, chromedp.Evaluate[string](focused))
 	if err != nil || after != before {

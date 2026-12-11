@@ -564,8 +564,10 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
    labels and the duration cell's last/avg/max prefixes. (Form section
    titles use the same uppercase treatment, declared in their own rule.) */
 /* A job name inside a stat label keeps its case: names are
-   case-sensitive identifiers. */
-.stat-card .stat-label .stat-job { text-transform: none; letter-spacing: normal; }
+   case-sensitive identifiers. That holds for the hidden ones too, since
+   Chrome reads them with the label's text-transform applied. */
+.stat-card .stat-label .stat-job,
+.stat-card .stat-label .visually-hidden { text-transform: none; letter-spacing: normal; }
 .stat-card .stat-label,
 .dur-cell .dur-line small { font-size: var(--fs-2xs); text-transform: uppercase;
   letter-spacing: .04em; color: var(--pico-muted-color); }
