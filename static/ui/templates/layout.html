@@ -102,7 +102,8 @@
           <input id="loginUser" name="username" autocomplete="username" required>
         </label>
         <label for="loginPass">Password
-          <input id="loginPass" name="password" type="password" autocomplete="current-password" required>
+          <input id="loginPass" name="password" type="password" autocomplete="current-password" required
+            aria-describedby="loginError">
         </label>
         <p id="loginError" class="login-error" role="alert" hidden></p>
         <button type="submit" id="loginSubmit">Sign in</button>

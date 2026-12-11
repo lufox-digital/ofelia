@@ -1402,14 +1402,28 @@ const loginError = document.getElementById('loginError');
 const loginSubmit = document.getElementById('loginSubmit');
 const logoutBtn = document.getElementById('logoutBtn');
 
+/* A call without a message (every poll and request that hits a 401) only
+   makes sure the dialog is open. With the dialog already open it keeps
+   the error shown: the poll runs on behind the dialog and would otherwise
+   blank "Invalid username or password." before it was read. */
 function showLogin(message) {
-  loginError.textContent = message || '';
-  loginError.hidden = !message;
+  if (message !== undefined || !loginDialog.open) setLoginError(message || '');
   // Idempotent: every poll and action that hits a 401 lands here.
   if (!loginDialog.open) {
     loginDialog.showModal();
     loginForm.username.focus();
   }
+}
+/* The error is emptied first and refilled on the next task, as the toast's
+   announce() does: a repeated failure writes the same text, and an
+   unchanged alert is not announced again. Hidden and empty go together,
+   so #loginPass (aria-describedby) has no stale description. */
+let loginErrorTimer = 0;
+function setLoginError(message) {
+  clearTimeout(loginErrorTimer);
+  loginError.textContent = '';
+  loginError.hidden = !message;
+  if (message) loginErrorTimer = setTimeout(() => { loginError.textContent = message; }, 50);
 }
 // Esc must not dismiss the dialog: behind it every API request fails.
 loginDialog.addEventListener('cancel', (e) => e.preventDefault());
