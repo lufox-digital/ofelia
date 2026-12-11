@@ -164,12 +164,14 @@ func TestE2E_WebUI_A11yPage(t *testing.T) {
 // history dialog's table when a new run arrives, and focus on a run's
 // view/hide output toggle fell to <body>. It must stay on the toggle of the
 // same run, found by its run key (the subrow id shifts when runs are added).
+// A job keeps its last 10 runs: at @every 2s the focused run is still kept
+// when the assertion runs (@every 1s dropped it on a slow machine).
 func TestE2E_WebUI_OutputToggleKeepsFocus(t *testing.T) {
 	t.Parallel()
 
 	const job = "e2e-a11y-ticker"
 	ctx, url := startUIBrowser(t, `[job-local "`+job+`"]
-  schedule = @every 1s
+  schedule = @every 2s
   command = echo tick
 `)
 	const (
@@ -208,5 +210,19 @@ func TestE2E_WebUI_OutputToggleKeepsFocus(t *testing.T) {
 	after, err := chromedp.Run(ctx, chromedp.Evaluate[string](focused))
 	if err != nil || after != before {
 		t.Fatalf("focus after the history refresh = %q (err %v), want the toggle of run %q", after, err, before)
+	}
+
+	// The focused run drops out of the kept history: focus goes to the
+	// toggle now at its position. Rebuilt and read in one evaluation, so no
+	// poll tick runs in between.
+	dropped, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
+		const key = document.activeElement.dataset.key;
+		historyCache = historyCache.filter(e => String(e.date) !== key);
+		renderHistory();
+		const a = document.activeElement;
+		return a && a.dataset && a.dataset.action === 'toggle-output' && a.dataset.key !== key ? 'toggle' : (a ? a.tagName : 'none');
+	})()`))
+	if err != nil || dropped != "toggle" {
+		t.Fatalf("focus after the focused run left the history = %q (err %v), want another run's toggle", dropped, err)
 	}
 }

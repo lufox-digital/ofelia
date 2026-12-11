@@ -1039,9 +1039,14 @@ function renderHistory() {
   // Keyboard focus on a run's output toggle survives the rebuild: the
   // toggle is found again by its run key, not by its position or subrow
   // id, which shift when a new run arrives.
-  const focusedToggle = tbody.contains(document.activeElement)
-    ? document.activeElement.closest('button[data-action="toggle-output"]')?.dataset.key
-    : undefined;
+  // A run that has dropped out of the kept history hands focus to the
+  // toggle now at its position.
+  const toggles = () => Array.from(tbody.querySelectorAll('button[data-action="toggle-output"]'));
+  const focusedEl = tbody.contains(document.activeElement)
+    ? document.activeElement.closest('button[data-action="toggle-output"]')
+    : null;
+  const focusedToggle = focusedEl?.dataset.key;
+  const focusedIndex = focusedEl ? toggles().indexOf(focusedEl) : -1;
   tbody.dataset.job = name;
   tbody.innerHTML = '';
   if (historyCache.length === 0) {
@@ -1084,8 +1089,8 @@ function renderHistory() {
   tbody.appendChild(frag);
   restoreOutputScroll(tbody, openScroll);
   if (focusedToggle !== undefined) {
-    const again = Array.from(tbody.querySelectorAll('button[data-action="toggle-output"]'))
-      .find(b => b.dataset.key === focusedToggle);
+    const all = toggles();
+    const again = all.find(b => b.dataset.key === focusedToggle) ?? all[Math.min(focusedIndex, all.length - 1)];
     again?.focus({ preventScroll: true });
   }
 }
