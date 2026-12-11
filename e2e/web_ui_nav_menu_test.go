@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
 
@@ -19,7 +20,9 @@ import (
 //   - a control's tooltip is drawn above the open menu, not under it;
 //   - Tab past the last control closes the menu, so it does not cover the
 //     control that receives focus next;
-//   - Shift+Tab back past Menu closes it too;
+//   - Shift+Tab back past Menu closes it too, and so does a Tab from
+//     outside it, but a focus move the page makes itself (the row the
+//     poll restores) leaves it open;
 //   - widening the window past 480px closes it, so the controls go back
 //     into the bar instead of over the heading, and takes its tooltip;
 //   - narrowing the window moves focus from a control it hides to Menu.
@@ -81,11 +84,14 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 		chromedp.EmulateViewport(400, 800),
 		chromedp.Navigate("http://"+addr+"/"),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody button.job-name`)),
-		// Focus in the page, so focus events fire as for a user.
-		chromedp.Click(chromedp.CSS(`#jobSearch`)),
 	)
 	if err != nil {
 		t.Fatalf("load the UI at 400px: %v", err)
+	}
+	// Focus events fire as for a user in a focused window, and the pointer
+	// stays outside the page: a mouseover must not do the app's work.
+	if _, err = chromedp.Call(ctx, emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}); err != nil {
+		t.Fatalf("emulate a focused window: %v", err)
 	}
 
 	t.Run("tooltip is drawn above the open menu", func(t *testing.T) {
@@ -178,8 +184,33 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 		}
 	})
 
+	t.Run("a focus move the page makes leaves the menu open", func(t *testing.T) {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(400, 800), chromedp.Sleep(200*time.Millisecond)); err != nil {
+			t.Fatalf("narrow the window: %v", err)
+		}
+		// As in Safari, where a click on Menu does not focus it: focus sits
+		// in the table while the menu opens, and the poll's rebuild moves it.
+		read(t, "open the menu as Safari does", `(() => { document.querySelector('#jobs tbody button.job-name').focus();
+			document.getElementById('navControls').showPopover(); return ''; })()`)
+		read(t, "move focus as the poll does", `(() => { const b = document.querySelector('#jobs tbody button.job-name');
+			b.blur(); focusQuietly(b); return ''; })()`)
+		if read(t, "read the menu", isOpen) != "true" {
+			t.Error("the menu closed on a focus move the page made")
+		}
+		// The user's own Tab from there goes on to what the menu covers.
+		if err := chromedp.Do(ctx, chromedp.KeyEvent("\t")); err != nil {
+			t.Fatalf("press Tab: %v", err)
+		}
+		if read(t, "read the menu", isOpen) != "false" {
+			t.Error("the menu stays open over the control the user tabbed to")
+			read(t, "close the menu", `(document.getElementById('navControls').hidePopover(), '')`)
+		}
+	})
+
 	t.Run("narrowing the window moves focus from a hidden control to Menu", func(t *testing.T) {
 		err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(700, 800),
+			chromedp.Sleep(200*time.Millisecond),
 			chromedp.Focus(chromedp.CSS(`#themeBtn`)),
 			chromedp.EmulateViewport(400, 800),
 			chromedp.Sleep(200*time.Millisecond),

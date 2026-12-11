@@ -227,6 +227,11 @@ const POPOVER_OPEN = CSS.supports('selector(:popover-open)') ? ':popover-open' :
     el.hidden = true;
     orphanWatch.disconnect();
   }
+  // A closing popover (the Menu) takes its bubble with it, wherever focus
+  // stays. toggle does not bubble, so it is caught on the way down.
+  document.addEventListener('toggle', (e) => {
+    if (e.newState === 'closed' && el.parentElement === e.target) hide();
+  }, true);
   // The 5s poll rebuilds table rows via innerHTML; if that destroys the
   // current anchor the bubble would stay orphaned at its old position.
   const orphanWatch = new MutationObserver(() => {
@@ -339,13 +344,14 @@ globalThis.addEventListener('storage', (e) => {
 /* Below 481px the nav controls are a popover under the Menu button. It
    closes on Escape and outside clicks by itself; these close it when
    focus moves anywhere else, which it would cover, and when the window
-   widens, where the controls belong in the bar again. Narrowing hides
-   the closed menu's controls, so focus on one of them moves to Menu. */
+   widens, where the controls belong in the bar again. A focus move the
+   page makes itself (focusQuietly, as for the row the poll restores)
+   leaves it open. */
 const navControls = document.getElementById('navControls');
 const navMenuBtn = document.getElementById('navMenuBtn');
 const menuOpen = () => POPOVER_OPEN !== null && navControls.matches(POPOVER_OPEN);
 document.addEventListener('focusin', (e) => {
-  if (menuOpen() && !navControls.contains(e.target) && e.target !== navMenuBtn) navControls.hidePopover();
+  if (menuOpen() && !tooltipQuiet && !navControls.contains(e.target) && e.target !== navMenuBtn) navControls.hidePopover();
 });
 matchMedia('(width > 480px)').addEventListener('change', (e) => {
   if (e.matches && menuOpen()) navControls.hidePopover();
