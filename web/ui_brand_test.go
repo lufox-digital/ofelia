@@ -86,14 +86,16 @@ func TestUI_BrandSources(t *testing.T) {
 	css, err := static.UI.ReadFile("ui/styles.css")
 	require.NoError(t, err)
 	for needle, why := range map[string]string{
-		"--pico-box-shadow: none;":                                  "no drop shadows on Pico's cards, dialogs and dropdowns",
-		"--pico-card-box-shadow: none;":                             "no drop shadows on dialogs",
-		`--lx-font-mono: "IBM Plex Mono", ui-monospace, monospace;`: "code is set in the brand's mono face",
-		"--pico-font-family-monospace: var(--lx-font-mono);":        "Pico's code, kbd, pre and samp follow it",
-		".mono { font-family: var(--lx-font-mono); }":               "schedules, commands and config keys follow it",
-		"td.mono { font-size: .8125em; }":                           "table code text keeps its size under the named family",
-		"white-space: nowrap; }":                                    "nav button labels never break mid-word",
-		"#navControls:not(:popover-open) { display: none; }":        "the closed menu stays hidden on narrow screens",
+		"--pico-box-shadow: none;":                                                                         "no drop shadows on Pico's cards, dialogs and dropdowns",
+		"--pico-card-box-shadow: none;":                                                                    "no drop shadows on dialogs",
+		`--lx-font-mono: "IBM Plex Mono", ui-monospace, monospace;`:                                        "code is set in the brand's mono face",
+		"--pico-font-family-monospace: var(--lx-font-mono);":                                               "Pico's code, kbd, pre and samp follow it",
+		".mono { font-family: var(--lx-font-mono); }":                                                      "schedules, commands and config keys follow it",
+		"td.mono { font-size: .8125em; }":                                                                  "table code text keeps its size under the named family",
+		"letter-spacing: .02em;\n  white-space: nowrap; }":                                                 "nav button labels never break mid-word",
+		".stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: CanvasText; }": "the failing icon stays visible in forced colors",
+		"dialog > article { border: var(--border-thin); }":                                                 "dialogs keep an edge without a shadow",
+		"#navControls:not(:popover-open) { display: none; }":                                               "the closed menu stays hidden on narrow screens",
 	} {
 		require.Contains(t, string(css), needle, why)
 	}

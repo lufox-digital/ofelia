@@ -199,7 +199,8 @@ function focusQuietly(el, opts) {
     // Outside a dialog the bubble lives in <main>, so it sits inside a
     // landmark like the rest of the content (position: fixed makes the
     // parent irrelevant for placement).
-    const host = target.closest('dialog[open]') || document.querySelector('main');
+    // In the open Menu (a popover, drawn above the page) it goes there too.
+    const host = target.closest('dialog[open], :popover-open') || document.querySelector('main');
     if (el.parentElement !== host) host.appendChild(el);
     el.textContent = target.dataset.customTooltip;
     el.hidden = false;
@@ -329,6 +330,20 @@ globalThis.addEventListener('storage', (e) => {
   if (e.storageArea !== localStorage) return;
   if (e.key !== 'timezone' && e.key !== null) return;
   adoptTzPref(e.newValue, false);
+});
+
+/* ── Nav menu ── */
+/* Below 481px the nav controls are a popover under the Menu button. It
+   closes on Escape and outside clicks by itself; these close it when
+   focus moves on past it, which it would cover, and when the window
+   widens, where the controls belong in the bar again. */
+const navControls = document.getElementById('navControls');
+navControls.addEventListener('focusout', (e) => {
+  const to = e.relatedTarget;
+  if (to && !navControls.contains(to) && to.id !== 'navMenuBtn' && navControls.matches(':popover-open')) navControls.hidePopover();
+});
+matchMedia('(width > 480px)').addEventListener('change', (e) => {
+  if (e.matches && navControls.matches(':popover-open')) navControls.hidePopover();
 });
 
 /* ── Theme: auto / light / dark ── */

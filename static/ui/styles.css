@@ -462,8 +462,8 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
 /* Tooltip bubble — one element driven by the [data-custom-tooltip]
    delegation in app.js. Fixed positioning (viewport coordinates) keeps
    it clear of overflow-clipping containers; the module re-parents it
-   into an open dialog so it is not buried under the browser's top
-   layer. */
+   into an open dialog or the open Menu so it is not buried under the
+   browser's top layer. */
 #custom-tooltip { z-index: var(--z-tooltip); max-width: 18rem;
   padding: .15rem .5rem; color: var(--pico-color);
   font-size: var(--fs-2xs); line-height: 1.35;
@@ -544,6 +544,10 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 .stat-card.alert .stat-value::after { content: ""; display: inline-block; width: .8em; height: .8em;
   margin-left: .25em; vertical-align: -.05em; background-color: currentColor;
   -webkit-mask: var(--icon-warning) center / contain no-repeat; mask: var(--icon-warning) center / contain no-repeat; }
+/* Forced colours replace the background the mask shows. */
+@media (forced-colors: active) {
+  .stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: CanvasText; }
+}
 /* The Failing card doubles as a filter toggle. */
 #statFailing { cursor: pointer; }
 #statFailing:hover { border-color: var(--pico-primary); }
@@ -663,6 +667,8 @@ body.compact #jobs td:nth-child(2) { white-space: normal; max-width: 18rem; over
 #removedTableWrap[hidden] { display: none; }
 
 /* Delete confirmation dialog */
+/* Without a shadow (Lufox rule) a dialog's edge is its border. */
+dialog > article { border: var(--border-thin); }
 #confirmDialog article { max-width: 28rem; }
 #confirmDialog footer { display: flex; justify-content: flex-end; gap: .5rem; }
 #confirmDialog footer button { width: auto; margin: 0; }
