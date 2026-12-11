@@ -1422,9 +1422,17 @@ function showLogin(message) {
 let loginErrorTimer = 0;
 function setLoginError(message) {
   clearTimeout(loginErrorTimer);
+  // A shown error keeps its height while it is empty, however many lines
+  // it has, so the button below does not jump on a repeated failure.
+  loginError.style.minHeight = loginError.hidden ? '' : `${loginError.getBoundingClientRect().height}px`;
   loginError.textContent = '';
   loginError.hidden = !message;
-  if (message) loginErrorTimer = setTimeout(() => { loginError.textContent = message; }, 50);
+  if (message) {
+    loginErrorTimer = setTimeout(() => {
+      loginError.textContent = message;
+      loginError.style.minHeight = '';
+    }, 50);
+  }
 }
 // Esc must not dismiss the dialog: behind it every API request fails.
 loginDialog.addEventListener('cancel', (e) => e.preventDefault());
@@ -1534,9 +1542,9 @@ async function apiPost(url, body, {onError} = {}) {
     return false;
   }
   if (resp.status === 401) {
-    // A late 401 with the dialog already open must not replace the error
-    // of the attempt the user is reading.
-    showLogin(loginDialog.open ? undefined : 'Your session has expired. Sign in again.');
+    // A late 401 must not replace the error of an attempt the user is
+    // reading; a dialog without one gets the reason.
+    showLogin(loginDialog.open && !loginError.hidden ? undefined : 'Your session has expired. Sign in again.');
     return false;
   }
   // The body read can also reject (connection dropped mid-response) —

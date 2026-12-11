@@ -143,9 +143,32 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 	if emptied < 0 || texts[len(texts)-1] != invalid {
 		t.Fatalf("alert texts during the second failure = %q; want it emptied and then refilled with %q", texts, invalid)
 	}
-	// The emptied line keeps its height: the button does not jump.
+	// The emptied error keeps its height: the button does not jump, also
+	// for a message of two lines (the 429 one in the dialog's width).
 	tops, err := chromedp.Run(ctx, chromedp.Evaluate[int](`buttonTops.size`))
 	if err != nil || tops != 1 {
 		t.Fatalf("the sign-in button stood at %d positions while the error was refilled (err %v), want 1", tops, err)
+	}
+	const tooMany = "Too many sign-in attempts. Wait a minute, then try again."
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(320, 640)); err != nil {
+		t.Fatalf("narrow the viewport: %v", err)
+	}
+	tops, err = chromedp.Run(ctx, chromedp.Evaluate[int](`(async () => {
+		const wait = () => new Promise(r => setTimeout(r, 200));
+		showLogin('`+tooMany+`'); await wait();
+		if (document.getElementById('loginError').offsetHeight < 30) return -1;
+		buttonTops.clear(); showLogin('`+tooMany+`'); await wait();
+		return buttonTops.size; })()`, chromedp.EvalAwaitPromise))
+	if err != nil || tops != 1 {
+		t.Fatalf("with a two-line error the sign-in button stood at %d positions (-1: the message fit one line; err %v), want 1", tops, err)
+	}
+	// An action's 401 in a dialog without an error gives the reason.
+	got, err = chromedp.Run(ctx, chromedp.Evaluate[string](`(async () => {
+		setLoginError('');
+		await apiPost('/api/jobs/run', {name: 'e2e-web-login-error'});
+		await new Promise(r => setTimeout(r, 200));
+		return `+errorText+`; })()`, chromedp.EvalAwaitPromise))
+	if err != nil || got != "Your session has expired. Sign in again." {
+		t.Fatalf("an action's 401 in a dialog without an error left %q (err %v), want the expired-session reason", got, err)
 	}
 }
