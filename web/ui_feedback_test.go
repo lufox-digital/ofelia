@@ -31,6 +31,7 @@ func TestUIPage_FeedbackMarkup(t *testing.T) {
 		`<output class="conn-region" aria-live="polite"><span id="connBanner" class="conn-banner" hidden></span></output>`: "a failed refresh is shown and announced; the live region exists at load",
 		`<p class="field-error" id="jobNameError" hidden></p>`:                                                             "a refused name is shown at the field",
 		`<p class="field-error" id="jobScheduleError" hidden></p>`:                                                         "a refused schedule is shown at the field",
+		`<input id="jobName" required maxlength="256"`:                                                                     "a name the server refuses for its length cannot be typed, and cannot fill the screen in a toast",
 		`aria-describedby="jobNameHint"`:                                                                                   "the name hint is read with the field",
 		`aria-describedby="jobScheduleHint"`:                                                                               "the schedule hint is read with the field",
 		`<dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">`:                        "the delete confirmation needs a name and a description",
