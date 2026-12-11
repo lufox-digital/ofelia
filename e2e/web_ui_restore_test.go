@@ -75,6 +75,25 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		t.Fatalf("load the UI: %v", err)
 	}
 
+	// markRows tags the current row buttons; waitForRebuild then waits until
+	// the poll has replaced them, so an assertion after it cannot pass
+	// against rows a refresh never rebuilt.
+	const markRows = `document.querySelectorAll('#jobs tbody button').forEach(b => { b.dataset.e2eOld = '1'; })`
+	waitForRebuild := func(t *testing.T) {
+		t.Helper()
+		limit := pastRefresh + 5*time.Second
+		for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			gone, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('#jobs tbody [data-e2e-old]')`))
+			if err != nil {
+				t.Fatalf("read the jobs table: %v", err)
+			}
+			if gone {
+				return
+			}
+		}
+		t.Fatalf("the poll did not rebuild the jobs table within %v", limit)
+	}
+
 	// onToastText reports whether a click on the toast's text hits the toast.
 	const onToastText = `(() => {
 		const r = document.querySelector('#notice span').getBoundingClientRect();
@@ -144,11 +163,12 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 			chromedp.Focus(chromedp.CSS(`#jobSearch`)),
 			chromedp.KeyEvent(kb.Tab), // keyboard focus, so :focus-visible
 			chromedp.Focus(chromedp.CSS(runBtn)),
-			chromedp.Sleep(pastRefresh),
+			chromedp.Evaluate[chromedp.Void](markRows),
 		)
 		if err != nil {
-			t.Fatalf("focus and wait out a refresh: %v", err)
+			t.Fatalf("focus the Run button: %v", err)
 		}
+		waitForRebuild(t)
 		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => { const a = document.activeElement;
 			const tip = document.getElementById('custom-tooltip');
 			return (a && a.dataset ? a.dataset.action : 'none') + '/' + (tip.hidden ? 'hidden' : 'shown') +
@@ -165,11 +185,12 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 		err := chromedp.Do(ctx,
 			chromedp.Focus(chromedp.CSS(runBtn)),
 			chromedp.KeyEvent("\x1b"), // Escape dismisses the bubble
-			chromedp.Sleep(pastRefresh),
+			chromedp.Evaluate[chromedp.Void](markRows),
 		)
 		if err != nil {
-			t.Fatalf("focus, dismiss and wait out a refresh: %v", err)
+			t.Fatalf("focus and dismiss the tooltip: %v", err)
 		}
+		waitForRebuild(t)
 		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => { const a = document.activeElement;
 				const tip = document.getElementById('custom-tooltip');
 				return (a && a.dataset ? a.dataset.action : 'none') + '/' + (tip.hidden ? 'hidden' : 'shown'); })()`))
@@ -440,11 +461,12 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 			// Where the save leaves focus when the row is not rendered; a
 			// request still armed would move it on the next poll.
 			chromedp.Focus(chromedp.CSS(`#btn-jobs`)),
-			chromedp.Sleep(pastRefresh),
+			chromedp.Evaluate[chromedp.Void](markRows),
 		)
 		if err != nil {
-			t.Fatalf("submit with a failing refresh, then wait out a poll: %v", err)
+			t.Fatalf("submit with a failing refresh: %v", err)
 		}
+		waitForRebuild(t)
 		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](
 			`document.activeElement ? (document.activeElement.id || document.activeElement.dataset.action || document.activeElement.tagName) : 'none'`))
 		if err != nil {
