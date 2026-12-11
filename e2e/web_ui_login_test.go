@@ -93,6 +93,10 @@ func TestE2E_WebUI_LoginWithAuthEnabled(t *testing.T) {
 		chromedp.SendKeys(chromedp.CSS(`#loginPass`), "wrong-password"),
 		chromedp.Click(chromedp.CSS(`#loginSubmit`)),
 		chromedp.WaitVisible(chromedp.CSS(`#loginError`)),
+		// The alert is emptied and refilled on the next task, so a repeated
+		// message is announced again; wait for the text, not the element.
+		chromedp.Poll[chromedp.Void](`document.getElementById('loginError').textContent !== ''`,
+			chromedp.WithPollingTimeout(5*time.Second)),
 	)
 	if err != nil {
 		t.Fatalf("a failed sign-in showed no error: %v", err)

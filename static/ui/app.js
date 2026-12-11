@@ -1402,13 +1402,35 @@ const loginError = document.getElementById('loginError');
 const loginSubmit = document.getElementById('loginSubmit');
 const logoutBtn = document.getElementById('logoutBtn');
 
+/* A call without a message (the auth check at load, and a 401 from a
+   request sent before the dialog opened) only makes sure the dialog is
+   open. With the dialog already open it keeps the error the user is
+   reading; it used to blank "Invalid username or password.". */
 function showLogin(message) {
-  loginError.textContent = message || '';
-  loginError.hidden = !message;
+  if (message !== undefined || !loginDialog.open) setLoginError(message || '');
   // Idempotent: every poll and action that hits a 401 lands here.
   if (!loginDialog.open) {
     loginDialog.showModal();
     loginForm.username.focus();
+  }
+}
+/* The error is emptied first and refilled on the next task, as the toast's
+   announce() does: a repeated failure writes the same text, and an
+   unchanged alert is not announced again. Hidden and empty go together,
+   so #loginPass (aria-describedby) has no stale description. */
+let loginErrorTimer = 0;
+function setLoginError(message) {
+  clearTimeout(loginErrorTimer);
+  // A shown error keeps its height while it is empty, however many lines
+  // it has, so the button below does not jump on a repeated failure.
+  loginError.style.minHeight = loginError.hidden ? '' : `${loginError.getBoundingClientRect().height}px`;
+  loginError.textContent = '';
+  loginError.hidden = !message;
+  if (message) {
+    loginErrorTimer = setTimeout(() => {
+      loginError.textContent = message;
+      loginError.style.minHeight = '';
+    }, 50);
   }
 }
 // Esc must not dismiss the dialog: behind it every API request fails.
@@ -1519,7 +1541,9 @@ async function apiPost(url, body, {onError} = {}) {
     return false;
   }
   if (resp.status === 401) {
-    showLogin('Your session has expired. Sign in again.');
+    // A late 401 must not replace the error of an attempt the user is
+    // reading; a dialog without one gets the reason.
+    showLogin(loginDialog.open && !loginError.hidden ? undefined : 'Your session has expired. Sign in again.');
     return false;
   }
   // The body read can also reject (connection dropped mid-response) —

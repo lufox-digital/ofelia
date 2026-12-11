@@ -1,0 +1,1 @@
+- Web UI: a failed sign-in's error stays on screen when a request sent before the sign-in dialog opened answers 401 afterwards, a repeated failure is announced again by screen readers, and the password field names the error as its description ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
