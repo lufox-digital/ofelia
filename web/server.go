@@ -1024,7 +1024,7 @@ func (s *Server) createJobHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if s.refuseSchedule(w, req.Name, job.GetSchedule()) {
+	if s.refuseSchedule(w, job.GetSchedule()) {
 		return
 	}
 	if err := s.scheduler.AddJob(job); err != nil { //nolint:contextcheck // the job outlives the request
@@ -1078,7 +1078,7 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if s.refuseSchedule(w, req.Name, job.GetSchedule()) {
+	if s.refuseSchedule(w, job.GetSchedule()) {
 		return
 	}
 
@@ -1216,6 +1216,11 @@ func stripJobs(cfg any) any {
 		return nil
 	}
 	defer lockConfig(cfg)()
+	return stripJobsLocked(cfg)
+}
+
+// stripJobsLocked is stripJobs for a caller that holds cfg's read lock.
+func stripJobsLocked(cfg any) any {
 	v := reflect.ValueOf(cfg)
 	isPtr := false
 	if v.Kind() == reflect.Pointer {

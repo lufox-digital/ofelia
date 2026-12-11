@@ -4,6 +4,7 @@
 package web_test
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -80,4 +81,24 @@ func TestJobInputErrors_ScheduleMessageQuotesTheParser(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.Code)
 	assert.NotEqual(t, "invalid schedule: \n", resp.Body.String(), "the parser's message must follow the prefix")
 	t.Logf("message: %q", resp.Body.String())
+}
+
+// A rejected request records no refusal, so it neither touches a refusal the
+// health check reports for a configured job of that name nor shows one to a
+// health check that runs while the request is answered.
+func TestJobInputErrors_LeaveRefusalsAlone(t *testing.T) {
+	t.Parallel()
+	sched := core.NewScheduler(stubDiscardLogger())
+	srv := withJobBuilder(webpkg.NewServer("", sched, nil, nil))
+	sched.RecordRefusal("web-a", errors.New("configured job refused"))
+
+	resp := postJSON(t, srv, "/api/jobs/create",
+		`{"name":"web-a","type":"local","schedule":"every tuesday","command":"echo hi"}`)
+	require.Equal(t, http.StatusBadRequest, resp.Code)
+	assert.Equal(t, map[string]string{"web-a": "configured job refused"}, sched.GetUnschedulableJobs())
+
+	resp = postJSON(t, srv, "/api/jobs/create",
+		`{"name":"web-b","type":"local","schedule":"every tuesday","command":"echo hi"}`)
+	require.Equal(t, http.StatusBadRequest, resp.Code)
+	assert.NotContains(t, sched.GetUnschedulableJobs(), "web-b")
 }

@@ -534,6 +534,28 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Error("a 256-character job name runs past the toast's edge")
 	}
 
+	// Refreshes that fail after a newer one succeeded report no failure: the
+	// data on screen is the newer one's.
+	read("fail two refreshes a newer one outran", `(window.__sup = '', (async () => {
+		const f = window.fetch, held = [];
+		window.fetch = (u, o) => String(u).includes('/api/dashboard') && held.length < 2
+			? new Promise((_, reject) => held.push(reject)) : f(u, o);
+		const outrun = [refresh(), refresh()];
+		await refresh();
+		window.fetch = f;
+		held.forEach(reject => reject(new TypeError('offline')));
+		await Promise.all(outrun);
+		window.__sup = String(document.getElementById('connBanner').hidden);
+	})(), '')`)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = read("read the banner", `window.__sup`); got != "" {
+			break
+		}
+	}
+	if got != "true" {
+		t.Errorf("banner hidden after outrun refreshes failed = %q, want true", got)
+	}
+
 	for _, d := range []time.Duration{
 		0, 999, 1500, 1234567, 1500 * time.Microsecond, 2*time.Second + 500*time.Millisecond,
 		10 * time.Second, 90 * time.Minute, 24 * time.Hour, -3 * time.Second,

@@ -79,13 +79,14 @@ func (s *Server) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	// UI renders the lists without deduplicating by name — so it showed
 	// as two rows until the next tick healed it.
 	active, disabled, removed := s.scheduler.GetJobSnapshot()
+	cfg, durations := configView(s.config)
 	resp := dashboardResponse{
 		Jobs:     s.buildAPIJobs(active),
 		Disabled: s.buildAPIJobs(disabled),
 		Removed:  s.buildAPIRemovedJobs(removed),
-		Config:   stripJobs(s.config),
+		Config:   cfg,
 
-		ConfigDurations: configDurationPaths(s.config),
+		ConfigDurations: durations,
 	}
 	if name := r.URL.Query().Get("history"); name != "" {
 		if hist, ok := s.buildAPIHistory(name); ok {

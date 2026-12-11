@@ -34,18 +34,18 @@ func writeFieldError(w http.ResponseWriter, msg, field string) {
 // refuse schedule. The message is the parser's own description of the
 // submitted schedule: it is about the caller's input, unlike the other
 // errors AddJob can return, which stay in the log (ba1cfcd).
-func (s *Server) refuseSchedule(w http.ResponseWriter, name, schedule string) bool {
-	err := s.scheduler.Precheck(name, schedule)
+func (s *Server) refuseSchedule(w http.ResponseWriter, schedule string) bool {
+	// ValidateSchedule records no refusal: the request is rejected, and
+	// nothing configured is unscheduled.
+	err := s.scheduler.ValidateSchedule(schedule)
 	if err == nil {
 		return false
 	}
-	// The request is rejected; nothing configured is unscheduled.
-	s.scheduler.DiscardRefusal(name)
 	msg := "schedule must not be empty"
 	if !errors.Is(err, core.ErrEmptySchedule) {
 		cause := err
 		if inner := errors.Unwrap(err); inner != nil {
-			cause = inner // drop Precheck's "check job:" prefix
+			cause = inner // drop ValidateSchedule's "check job:" prefix
 		}
 		msg = "invalid schedule: " + cause.Error()
 	}

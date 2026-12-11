@@ -1927,7 +1927,9 @@ async function refresh() {
     }
     text = await resp.text();
   } catch {
-    // Network drop (daemon restart, offline): keep the last state.
+    // Network drop (daemon restart, offline): keep the last state. A newer
+    // request that already succeeded makes this one no failure to report.
+    if (seq <= adoptedSeq) return;
     connection.failed('no connection to the daemon');
     return;
   }

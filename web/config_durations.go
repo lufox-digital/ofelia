@@ -24,6 +24,23 @@ func configDurationPaths(cfg any) []string {
 		return nil
 	}
 	defer lockConfig(cfg)()
+	return configDurationPathsLocked(cfg)
+}
+
+// configView returns the config as the dashboard sends it and the paths of
+// its durations, both read under one read lock: a webhook a label reload
+// removes between two reads would otherwise be in one and not the other.
+func configView(cfg any) (stripped any, durations []string) {
+	if cfg == nil {
+		return nil, nil
+	}
+	defer lockConfig(cfg)()
+	return stripJobsLocked(cfg), configDurationPathsLocked(cfg)
+}
+
+// configDurationPathsLocked is configDurationPaths for a caller that holds
+// cfg's read lock.
+func configDurationPathsLocked(cfg any) []string {
 	var out []string
 	walkDurations(reflect.ValueOf(cfg), "", &out, true)
 	sort.Strings(out)

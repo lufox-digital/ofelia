@@ -19,6 +19,8 @@ type durInner struct {
 	Renamed time.Duration `json:"renamedPoll"`
 }
 
+// DurEmbedded is exported so that its embedding is promoted the way
+// encoding/json promotes an exported embedded struct.
 type DurEmbedded struct {
 	Timeout time.Duration
 }
@@ -83,6 +85,7 @@ func TestConfigDurationPaths_MatchTheEncodedConfig(t *testing.T) {
 	}
 }
 
+// A nil config has no duration paths.
 func TestConfigDurationPaths_Nil(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, configDurationPaths(nil))
