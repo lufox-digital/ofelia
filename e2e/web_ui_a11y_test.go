@@ -88,8 +88,8 @@ func TestE2E_WebUI_A11yPage(t *testing.T) {
 		t.Errorf(".stats role|aria-label = %q, want group|Job statistics", got)
 	}
 
-	// The full list reaches assistive technology as text of the card, and
-	// the visible "+1" is not read as a bare number.
+	// The full list reaches assistive technology as text of the card, with
+	// no "+N" in place of names.
 	// What a screen reader reads: the card's text without aria-hidden parts.
 	got := read("read the Next card", `(() => { const c = document.getElementById('statNext').cloneNode(true);
 		c.querySelectorAll('[aria-hidden="true"]').forEach(e => e.remove());
