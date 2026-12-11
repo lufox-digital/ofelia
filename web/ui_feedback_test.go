@@ -58,15 +58,16 @@ func TestUI_FeedbackInvariants(t *testing.T) {
 	ui := string(appJS)
 
 	for needle, why := range map[string]string{
-		"resp.headers.get('X-Error-Field')":                     "a 400 naming a field is shown at that field, not only in a toast",
-		"connection.failed(":                                    "a failed refresh feeds the connection banner",
-		"adoptedSeq = seq; connection.ok(); return;":            "an identical payload is a success too and clears the banner",
-		"await confirmDialog(confirmMsg(name))":                 "delete asks in the page's own dialog, not window.confirm",
-		"document.getElementById('confirmCancel').focus();":     "Cancel has focus, so Enter alone never deletes",
-		"tr.classList.add('just-saved')":                        "the created or updated row is marked",
-		"`Job \"${name}\" ${editing ? 'updated' : 'created'}.`": "a successful save is confirmed",
-		"durationPaths.has(k)":                                  "durations are shown as Go durations, not nanoseconds",
-		"job.className = 'stat-job';":                           "the next job's name keeps its case under the upper-case label",
+		"resp.headers.get('X-Error-Field')":                 "a 400 naming a field is shown at that field, not only in a toast",
+		"connection.failed(":                                "a failed refresh feeds the connection banner",
+		"adoptedSeq = seq; connection.ok(); return;":        "an identical payload is a success too and clears the banner",
+		"await confirmDialog(confirmMsg(name))":             "delete asks in the page's own dialog, not window.confirm",
+		"document.getElementById('confirmCancel').focus();": "Cancel has focus, so Enter alone never deletes",
+		"tr.classList.add('just-saved')":                    "the created or updated row is marked",
+		"const done = editing ? 'updated' : 'created';":     "a save is worded by the request it confirms",
+		"`Job \"${name}\" ${done}.`":                        "a successful save is confirmed",
+		"durationPaths.has(k)":                              "durations are shown as Go durations, not nanoseconds",
+		"job.className = 'stat-job';":                       "the next job's name keeps its case under the upper-case label",
 	} {
 		require.Contains(t, ui, needle, why)
 	}

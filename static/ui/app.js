@@ -1604,7 +1604,12 @@ function clearFieldError(id) {
   input.removeAttribute('aria-invalid');
   input.setAttribute('aria-describedby', id + 'Hint');
 }
+// Counts the times the form was cleared: each submit, edit and reset
+// starts a new state of the form, and an answer for an older one must
+// not mark fields that now show another job.
+let formState = 0;
 function clearFieldErrors() {
+  formState++;
   Object.values(FIELD_INPUTS).forEach(clearFieldError);
 }
 // Editing a marked field takes the mark away; the server checks again on submit.
@@ -1636,15 +1641,20 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   const exec = execEl ? execEl.checked : false;
   const user = document.getElementById('jobUser').value;
   const url = editing ? '/api/jobs/update' : '/api/jobs/create';
+  // Read before the request: the user may open another job meanwhile.
+  const done = editing ? 'updated' : 'created';
   // A paused job stays paused across an update: the scheduler updates
   // disabled entries in place. Restoring the pause from here would take a
   // second, non-atomic request and would re-pause a job another tab had
   // deliberately resumed mid-edit.
   clearFieldErrors();
+  const state = formState;
+  // A refusal for a form the user has edited or cleared meanwhile comes as
+  // a toast.
   const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
-    {onFieldError: showFieldError});
+    {onFieldError: (field, message) => state === formState && showFieldError(field, message)});
   if (!ok) return; // keep the form as-is so the user can correct and retry
-  toast.success(`Job "${name}" ${editing ? 'updated' : 'created'}.`);
+  toast.success(`Job "${name}" ${done}.`);
   const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
   // Also unmarked when no refresh re-renders the table in that time; a
   // later save keeps its own mark.

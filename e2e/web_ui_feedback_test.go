@@ -329,6 +329,70 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Error("the empty-search message cell is sticky like the Actions column")
 	}
 
+	// A create that finishes after the user has opened another job for
+	// editing is still confirmed as a create.
+	late := job + "-late"
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), late),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+		chromedp.Click(chromedp.CSS(fmt.Sprintf(`#jobs tbody button[data-action="edit"][data-job=%q]`, job))),
+	)
+	if err != nil {
+		t.Fatalf("create and open another job: %v", err)
+	}
+	waitJobRequest(t)
+	want := `Job "` + late + `" created.`
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); strings.HasPrefix(got, `Job "`+late) {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("toast after a late create = %q, want %q", got, want)
+	}
+
+	// A refusal that arrives after the user opened another job for editing
+	// comes as a toast; the other job's fields stay as they are.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), late+"-2"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "every tuesday"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+		chromedp.Click(chromedp.CSS(fmt.Sprintf(`#jobs tbody button[data-action="edit"][data-job=%q]`, job))),
+	)
+	if err != nil {
+		t.Fatalf("submit and open another job: %v", err)
+	}
+	waitJobRequest(t)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		got = read("read the feedback", `[document.querySelector('#notice.visible')?.textContent ?? '',
+			String(document.getElementById('jobSchedule').hasAttribute('aria-invalid'))].join('|')`)
+		if strings.HasPrefix(got, "invalid schedule: ") {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, "invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+		t.Errorf("late refusal while editing another job: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
+	}
+
 	for _, d := range []time.Duration{
 		0, 999, 1500, 1234567, 1500 * time.Microsecond, 2*time.Second + 500*time.Millisecond,
 		10 * time.Second, 90 * time.Minute, 24 * time.Hour, -3 * time.Second,
