@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -25,7 +26,8 @@ import (
 //     poll restores) leaves it open;
 //   - widening the window past 480px closes it, so the controls go back
 //     into the bar instead of over the heading, and takes its tooltip;
-//   - narrowing the window moves focus from a control it hides to Menu.
+//   - narrowing the window moves focus from a control it hides to Menu;
+//   - the logo keeps its 12px clear space above and below in the bar.
 func TestE2E_WebUI_NavMenu(t *testing.T) {
 	t.Parallel()
 
@@ -220,6 +222,42 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 		}
 		if got := read(t, "read the focus", `document.activeElement.id || document.activeElement.tagName`); got != "navMenuBtn" {
 			t.Errorf("focus after narrowing = %q, want navMenuBtn", got)
+		}
+	})
+
+	t.Run("the logo keeps 12px clear space above and below", func(t *testing.T) {
+		// Lufox logo rule: clear space of half the logo height on every side.
+		// Measured to the bar's edge and to anything in the bar under it, in
+		// both densities, with the tab row wrapped (900px) and the Menu (400px).
+		const measure = `(() => {
+		  const logo = [...document.querySelectorAll('.brand-logo')].find(e => e.offsetParent !== null);
+		  const nav = document.querySelector('.app-nav').getBoundingClientRect();
+		  const l = logo.getBoundingClientRect();
+		  let below = nav.bottom;
+		  for (const e of document.querySelectorAll('.app-nav *')) {
+		    if (e.contains(logo) || e.offsetParent === null) continue;
+		    const r = e.getBoundingClientRect();
+		    if (r.width && r.height && r.top >= l.bottom - 0.5 && r.left < l.right && r.right > l.left) below = Math.min(below, r.top);
+		  }
+		  return [l.top - nav.top, below - l.bottom].map(v => v.toFixed(1)).join(' ');
+		})()`
+		was := read(t, "read the density", `String(document.body.classList.contains('compact'))`)
+		defer read(t, "restore the density", `(document.body.classList.toggle('compact', `+was+`), '')`)
+		for _, width := range []int64{900, 400} {
+			for _, compact := range []string{"false", "true"} {
+				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 800), chromedp.Sleep(200*time.Millisecond)); err != nil {
+					t.Fatalf("resize to %dpx: %v", width, err)
+				}
+				read(t, "set the density", `(document.body.classList.toggle('compact', `+compact+`), '')`)
+				var above, below float64
+				got := read(t, "measure the logo", measure)
+				if _, err := fmt.Sscanf(got, "%f %f", &above, &below); err != nil {
+					t.Fatalf("parse %q: %v", got, err)
+				}
+				if above < 11.5 || below < 11.5 {
+					t.Errorf("at %dpx, compact %s: %.1fpx above and %.1fpx below the logo, want at least 12px", width, compact, above, below)
+				}
+			}
 		}
 	})
 }

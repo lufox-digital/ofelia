@@ -284,7 +284,8 @@ main.container { flex: 1 0 auto; width: 100%; }
    No ul/li: single-item "lists" carried no semantics, and Pico's nav li
    padding (--pico-nav-element-spacing-*) ignored the density setting. */
 .app-nav { position: sticky; top: 0; z-index: var(--z-nav); background: var(--pico-background-color);
-  border-bottom: var(--border-thin); padding: .4rem var(--layout-pad-x); margin: 0;
+  --nav-pad-y: .4rem;
+  border-bottom: var(--border-thin); padding: var(--nav-pad-y) var(--layout-pad-x); margin: 0;
   display: flex; align-items: center; justify-content: flex-start; gap: 1.25rem; }
 .nav-right { display: flex; align-items: center; gap: .75rem; margin-left: auto; }
 /* overflow-wrap breaks at spaces first and splits a word only when it
@@ -703,7 +704,10 @@ h1, h2, h3, h4, h5, h6,
 .brand h1 { font-size: 1.1rem; font-weight: 700; margin: 0; line-height: inherit; white-space: nowrap; }
 .brand small { display: inline-flex; align-items: center; gap: 12px;
   font-size: var(--fs-2xs); color: var(--pico-muted-color); }
-.brand-logo { display: block; height: 24px; width: auto; }
+/* Above and below, the bar's padding counts toward the 12px; the margin
+   adds the rest, whatever the height of the controls beside the logo. */
+.brand-logo { display: block; height: 24px; width: auto;
+  margin-block: max(0px, calc(12px - var(--nav-pad-y))); }
 .brand-logo.logo-dark { display: none; }
 :root[data-theme="dark"] .brand-logo.logo-light { display: none; }
 :root[data-theme="dark"] .brand-logo.logo-dark { display: block; }
@@ -766,7 +770,7 @@ h2 { font-size: 1.3rem; margin: 0 0 .5rem; }
 /* All compact tokens (type, spacing, control sizes) live in the shared
    rule at the top of this file (with html.compact-early); sizes shrink
    by overriding the variables, not the rules. */
-body.compact .app-nav { padding: .3rem var(--layout-pad-x); }
+body.compact .app-nav { --nav-pad-y: .3rem; }
 body.compact .stat-card { padding: .35rem .6rem; }
 body.compact .stat-card .stat-value { font-size: 1.15rem; }
 body.compact main.container { padding-top: .5rem; }
