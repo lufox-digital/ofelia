@@ -1344,7 +1344,8 @@ const toast = (() => {
     show,
     info: (m) => show(m, {kind: 'info'}),
     success: (m) => show(m, {kind: 'success'}),
-    error: (m) => show(m, {kind: 'error'})
+    error: (m) => show(m, {kind: 'error'}),
+    hide
   };
 })();
 
@@ -1512,10 +1513,17 @@ const confirmDialogEl = document.getElementById('confirmDialog');
 function confirmDialog(message) {
   document.getElementById('confirmText').textContent = message;
   confirmDialogEl.returnValue = '';
+  // The poll keeps running while the dialog is open and may rebuild the
+  // row of the button that opened it: remember that button by job.
+  const tbody = document.querySelector('#jobs tbody');
+  const origin = captureJobsFocus(tbody);
   confirmDialogEl.showModal();
   document.getElementById('confirmCancel').focus();
   return new Promise((resolve) => {
-    confirmDialogEl.addEventListener('close', () => resolve(confirmDialogEl.returnValue === 'ok'), {once: true});
+    confirmDialogEl.addEventListener('close', () => {
+      if (origin && !tbody.contains(document.activeElement)) restoreJobsFocus(tbody, origin);
+      resolve(confirmDialogEl.returnValue === 'ok');
+    }, {once: true});
   });
 }
 document.getElementById('confirmOk').addEventListener('click', () => confirmDialogEl.close('ok'));
@@ -1577,6 +1585,8 @@ function showFieldError(field, message) {
   input.setAttribute('aria-invalid', 'true');
   input.setAttribute('aria-describedby', `${id}Error ${id}Hint`);
   input.focus();
+  // An error toast from an earlier attempt would contradict the field.
+  toast.hide();
   return true;
 }
 function clearFieldError(id) {
@@ -1628,9 +1638,11 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
     {onFieldError: showFieldError});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   toast.success(`Job "${name}" ${editing ? 'updated' : 'created'}.`);
-  justSaved = {name, until: Date.now() + JUST_SAVED_MS};
-  // Also unmarked when no refresh re-renders the table in that time.
+  const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
+  // Also unmarked when no refresh re-renders the table in that time; a
+  // later save keeps its own mark.
   setTimeout(() => {
+    if (justSaved !== saved) return;
     document.querySelectorAll('#jobs tbody tr.just-saved').forEach(r => r.classList.remove('just-saved'));
   }, JUST_SAVED_MS);
   editing = null;
@@ -1841,8 +1853,10 @@ const connection = (() => {
       const asOf = lastOk ? ` Showing data as of ${formatTimeOnly(lastOk.toISOString())}.` : '';
       // No running count in the text: the banner sits in a live region,
       // and a text that changed every tick would be read out every 5s.
-      const text = `The dashboard is not updating: refreshes are failing (${lastReason}).${asOf} Retrying every 5 seconds.`;
-      if (banner.textContent !== text) banner.textContent = text;
+      // Written when the banner appears: the reason can alternate between
+      // ticks (a refused connection, then a 502 from a proxy).
+      if (!banner.hidden) return;
+      banner.textContent = `The dashboard is not updating: refreshes are failing (${lastReason}).${asOf} Retrying every 5 seconds.`;
       banner.hidden = false;
     },
   };

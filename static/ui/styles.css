@@ -589,7 +589,7 @@ th[data-sort].sort-desc::after { opacity: 1; background-color: var(--pico-primar
    selected, just saved) is layered over the page colour as an image,
    because the tints are translucent. */
 #jobs.striped thead th:last-child,
-#jobs.striped tbody tr td:last-child { position: sticky; right: 0; z-index: 1;
+#jobs.striped tbody tr td:last-child:not([colspan]) { position: sticky; right: 0; z-index: 1;
   background-color: var(--page-surface);
   background-image: linear-gradient(var(--sticky-tint, transparent), var(--sticky-tint, transparent));
   border-left: var(--border-thin); }

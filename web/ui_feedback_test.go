@@ -33,6 +33,7 @@ func TestUIPage_FeedbackMarkup(t *testing.T) {
 		`aria-describedby="jobNameHint"`:                                                                                   "the name hint is read with the field",
 		`aria-describedby="jobScheduleHint"`:                                                                               "the schedule hint is read with the field",
 		`<dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">`:                        "the delete confirmation needs a name and a description",
+		`<p id="removedEmpty" class="empty" hidden>`:                                                                       "no \"No removed jobs\" before the first dashboard response has said so",
 		`<div id="removedTableWrap" class="overflow-auto" hidden>`:                                                         "the empty Removed tab shows no table header",
 	} {
 		require.Contains(t, body, marker, why)

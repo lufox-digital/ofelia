@@ -60,6 +60,9 @@ paths:
       summary: Whether auth is enabled and the caller is authenticated
       tags: [Authentication]
       security: []
+      description: >-
+        Registered also when auth is disabled; it then answers
+        {"authEnabled": false, "authenticated": true}.
       responses:
         "200": {description: Status object}
   /api/csrf-token:
@@ -189,7 +192,7 @@ paths:
       requestBody: {$ref: "#/components/requestBodies/JobRequest"}
       responses:
         "201": {description: Job created}
-        "400": {$ref: "#/components/responses/PlainError"}
+        "400": {$ref: "#/components/responses/FieldError"}
         "403":
           description: >-
             The name is owned by INI/label config; edit the source or use
@@ -204,7 +207,7 @@ paths:
       responses:
         "200": {description: Job updated}
         "201": {description: Job did not exist and was created}
-        "400": {$ref: "#/components/responses/PlainError"}
+        "400": {$ref: "#/components/responses/FieldError"}
         "403":
           description: Job is owned by INI/label config; edit the source or use /api/jobs/disable
         "405": {$ref: "#/components/responses/PlainError"}
@@ -326,6 +329,16 @@ components:
       content:
         text/plain:
           schema: {type: string}
+    FieldError:
+      description: >-
+        Plain-text error message. When it is about one field of the request,
+        the X-Error-Field header names that field.
+      headers:
+        X-Error-Field:
+          schema: {type: string, enum: [name, schedule]}
+      content:
+        text/plain:
+          schema: {type: string}
   schemas:
     JobRequest:
       type: object
@@ -425,6 +438,13 @@ components:
             Identity of the requested job's executions. Echo it as the historyFp
             query parameter to have an unchanged history omitted. Absent when no
             history was requested or the job does not exist.
+        configDurations:
+          type: array
+          items: {type: string}
+          description: >-
+            Dotted paths in config whose value is a Go duration, encoded as
+            nanoseconds (for example Global.MaxRuntime). Omitted when the
+            configuration has no durations.
     Execution:
       type: object
       properties:
