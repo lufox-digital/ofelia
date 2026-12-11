@@ -633,8 +633,10 @@ function updateStats(active, disabled) {
     }
   });
   if (nextJobs.length > 0) {
-    // Tooltip carries the full list — the label ellipsizes long names
-    // and hides everything behind the +N.
+    // Tooltip carries the full list for the pointer — the label
+    // ellipsizes long names and hides everything behind the +N. The card
+    // cannot take focus, so the rest of the list is also in its text,
+    // visually hidden, and the "+N" is left out of what is read.
     setStat('statNext', formatTimeOnly(nextAtStr), '', false, nextJobs.join('\n'));
     // The job name keeps its case (names are case-sensitive); only the
     // "Next" label is set in capitals.
@@ -642,7 +644,16 @@ function updateStats(active, disabled) {
     const job = document.createElement('span');
     job.className = 'stat-job';
     job.textContent = nextJobs[0];
-    lbl.replaceChildren('Next · ', job, nextJobs.length > 1 ? ` +${nextJobs.length - 1}` : '');
+    lbl.replaceChildren('Next · ', job);
+    if (nextJobs.length > 1) {
+      const more = document.createElement('span');
+      more.setAttribute('aria-hidden', 'true');
+      more.textContent = ` +${nextJobs.length - 1}`;
+      const rest = document.createElement('span');
+      rest.className = 'visually-hidden';
+      rest.textContent = ', ' + nextJobs.slice(1).join(', ');
+      lbl.append(more, rest);
+    }
   } else {
     setStat('statNext', '–', 'Next run', false);
   }
@@ -1025,6 +1036,12 @@ function renderHistory() {
   // stream the block shows, because stdout and stderr each get their own
   // scroller.
   const openScroll = tbody.dataset.job === name ? captureOutputScroll(tbody) : new Map();
+  // Keyboard focus on a run's output toggle survives the rebuild: the
+  // toggle is found again by its run key, not by its position or subrow
+  // id, which shift when a new run arrives.
+  const focusedToggle = tbody.contains(document.activeElement)
+    ? document.activeElement.closest('button[data-action="toggle-output"]')?.dataset.key
+    : undefined;
   tbody.dataset.job = name;
   tbody.innerHTML = '';
   if (historyCache.length === 0) {
@@ -1066,6 +1083,11 @@ function renderHistory() {
   });
   tbody.appendChild(frag);
   restoreOutputScroll(tbody, openScroll);
+  if (focusedToggle !== undefined) {
+    const again = Array.from(tbody.querySelectorAll('button[data-action="toggle-output"]'))
+      .find(b => b.dataset.key === focusedToggle);
+    again?.focus({ preventScroll: true });
+  }
 }
 
 /* Which stream an output block shows. Used as part of the scroll key so

@@ -620,6 +620,13 @@ th[data-sort].sort-asc::after { opacity: 1; background-color: var(--pico-primary
   -webkit-mask-image: var(--chevron-up); mask-image: var(--chevron-up); }
 th[data-sort].sort-desc::after { opacity: 1; background-color: var(--pico-primary);
   -webkit-mask-image: var(--chevron-down); mask-image: var(--chevron-down); }
+/* Forced colors replace the background the mask shows with the page
+   colour; the chevron is painted in the header's text colour instead. */
+@media (forced-colors: active) {
+  th[data-sort]::after,
+  th[data-sort].sort-asc::after,
+  th[data-sort].sort-desc::after { forced-color-adjust: none; background-color: CanvasText; }
+}
 
 /* Clickable job rows: pointer + hover on the whole row, and the job
    name doubles as a focusable link-button for keyboard access. */
@@ -757,10 +764,13 @@ h1, h2, h3, h4, h5, h6,
 .app-footer { margin: 0; padding: .6rem var(--layout-pad-x); border-top: 1px solid var(--lx-dark-line);
   font-size: var(--fs-xs); background: var(--lx-dark-surface-100); color: var(--lx-dark-ink-subtle); }
 .app-footer .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem .8rem; }
-.app-footer a { color: var(--lx-dark-ink-subtle); text-decoration: underline; text-underline-offset: 2px; }
+/* At least 24px high (WCAG 2.5.8): on phones the links wrap onto lines
+   that were 20px apart in compact density. */
+.app-footer a { color: var(--lx-dark-ink-subtle); text-decoration: underline; text-underline-offset: 2px;
+  display: inline-flex; align-items: center; min-height: 24px; }
 .app-footer a:hover { color: var(--lx-brand-blue-light); }
 .app-footer a:focus-visible { outline: 2px solid var(--lx-brand-blue-light); outline-offset: 3px; }
-.app-footer .footer-links { display: flex; flex-wrap: wrap; gap: .2rem .6rem; }
+.app-footer .footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; }
 .app-footer .sep { opacity: .4; }
 
 /* ── Comfortable base heading ── */
@@ -808,9 +818,13 @@ body.compact .app-footer { font-size: var(--fs-2xs); }
 /* The nav needs ~1150px in one row (labels never wrap); below that the
    tab bar drops to its own full-width row and scrolls horizontally when
    still too tight. */
+/* A scroll container clips at its padding box, which also cut the focus
+   ring (2px outline, 3px offset) off the tab buttons: 5px of padding
+   holds the ring, and the negative margin keeps the buttons where they
+   were. */
 @media (max-width: 1150px) {
   .app-nav { flex-wrap: wrap; }
-  .tabs { order: 3; width: 100%; overflow-x: auto; }
+  .tabs { order: 3; width: calc(100% + 10px); overflow-x: auto; padding: 5px; margin: -5px; }
 }
 @media (max-width: 480px) {
   .form-grid { grid-template-columns: 1fr; }
