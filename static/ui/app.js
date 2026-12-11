@@ -1402,11 +1402,10 @@ const loginError = document.getElementById('loginError');
 const loginSubmit = document.getElementById('loginSubmit');
 const logoutBtn = document.getElementById('logoutBtn');
 
-/* A call without a message (every request that hits a 401 while the
-   dialog is open, and the poll and auth check) only makes sure the dialog
-   is open. With the dialog already open it keeps
-   the error shown: the poll runs on behind the dialog and would otherwise
-   blank "Invalid username or password." before it was read. */
+/* A call without a message (the auth check at load, and a 401 from a
+   request sent before the dialog opened) only makes sure the dialog is
+   open. With the dialog already open it keeps the error the user is
+   reading; it used to blank "Invalid username or password.". */
 function showLogin(message) {
   if (message !== undefined || !loginDialog.open) setLoginError(message || '');
   // Idempotent: every poll and action that hits a 401 lands here.
