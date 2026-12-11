@@ -22,12 +22,14 @@ import (
 func TestE2E_WebUI_NextCardNames(t *testing.T) {
 	t.Parallel()
 
+	// The long name has no hyphen for the browser to break at, like a
+	// name written with underscores.
 	names := []string{
 		"e2e-next-alpha",
 		"e2e-next-beta",
 		"e2e-next-gamma",
 		"e2e-next-delta",
-		"e2e-next-a-really-long-job-name-that-cannot-fit-on-one-line-of-the-card",
+		"e2e-next-a_really_long_job_name_that_cannot_fit_on_one_line_of_the_card",
 	}
 	var jobs strings.Builder
 	for _, n := range names {
@@ -76,7 +78,7 @@ func TestE2E_WebUI_NextCardNames(t *testing.T) {
 			t.Errorf("Next card as %s = %q, want no +N in place of names", what, got)
 		}
 		// Sorted by name, so the list reads the same after a restart.
-		if want := "Next · e2e-next-a-really-long-job-name-that-cannot-fit-on-one-line-of-the-card, e2e-next-alpha, e2e-next-beta, e2e-next-delta, e2e-next-gamma"; !strings.HasSuffix(got, want) {
+		if want := "Next · e2e-next-a_really_long_job_name_that_cannot_fit_on_one_line_of_the_card, e2e-next-alpha, e2e-next-beta, e2e-next-delta, e2e-next-gamma"; !strings.HasSuffix(got, want) {
 			t.Errorf("Next card as %s = %q, want it to end with %q", what, got, want)
 		}
 	}

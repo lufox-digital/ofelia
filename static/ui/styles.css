@@ -567,9 +567,10 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
    case-sensitive identifiers, and Chrome reads them with the label's
    text-transform applied. */
 .stat-card .stat-label .stat-job { text-transform: none; letter-spacing: normal; }
-/* The Next card names every job sharing the next run: the label wraps,
-   a long name breaks anywhere, and the card grows instead of cutting
-   names off. */
+/* The Next card names every job sharing the next run: the label wraps
+   and the card grows instead of cutting names off. Each name with its
+   comma is one box no wider than the card, so a line breaks between
+   names, and only a name wider than the card breaks inside. */
 #statNext .stat-label { white-space: normal; overflow: visible; text-overflow: clip; }
 #statNext .stat-job-item { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .stat-card .stat-label,
