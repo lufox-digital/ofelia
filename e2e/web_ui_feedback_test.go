@@ -60,16 +60,60 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		}
 		return got
 	}
+	// The next request to /api/jobs/ goes through wrap, an async function
+	// body over (u, o, f) that must return the response; done reports when
+	// it has finished, n counts it and every later one.
+	stubNextJobRequest := func(t *testing.T, wrap string) {
+		t.Helper()
+		js := fmt.Sprintf(`(() => { const f = (window.__fetch ??= window.fetch); window.__jobReq = {n: 0, done: false};
+			window.fetch = async (u, o) => {
+				if (!String(u).startsWith('/api/jobs/')) return f(u, o);
+				if (window.__jobReq.n++) return f(u, o);
+				try { return await (async (u, o, f) => { %s })(u, o, f); }
+				finally { setTimeout(() => { window.__jobReq.done = true; }, 100); }
+			}; })()`, wrap)
+		if _, err := chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](js)); err != nil {
+			t.Fatalf("stub the job request: %v", err)
+		}
+	}
+	waitJobRequest := func(t *testing.T) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if read("wait for the job request", `String(window.__jobReq.done)`) == "true" {
+				return
+			}
+		}
+		t.Fatal("the job request did not finish within 10s")
+	}
+	center := func(sel string) (float64, float64) {
+		t.Helper()
+		var xy []float64
+		js := fmt.Sprintf(`(() => { const e = document.querySelector(%q); e.scrollIntoView({block: 'center'});
+			const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`, sel)
+		xy, err := chromedp.Run(ctx, chromedp.Evaluate[[]float64](js))
+		if err != nil || len(xy) != 2 {
+			t.Fatalf("locate %s: %v", sel, err)
+		}
+		return xy[0], xy[1]
+	}
 
 	err := chromedp.Do(ctx,
 		chromedp.Navigate("http://"+addr+"/"),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody button.job-name`)),
 		chromedp.Click(chromedp.CSS(`#btn-form`)),
-		// An error toast from an earlier attempt; the field error replaces it.
-		chromedp.Evaluate[chromedp.Void](`toast.error('Network error — request failed.')`),
 		chromedp.SendKeys(chromedp.CSS(`#jobName`), job),
 		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "every tuesday"),
 		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
+	)
+	if err != nil {
+		t.Fatalf("fill the form: %v", err)
+	}
+	// A first attempt fails on the network: an error toast. The field error
+	// of the next attempt replaces it.
+	stubNextJobRequest(t, `throw new TypeError('offline');`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.WaitVisible(chromedp.CSS(`#notice.visible.error`)),
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 		chromedp.WaitVisible(chromedp.CSS(`#jobScheduleError`)),
 	)
@@ -93,8 +137,65 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if got != "false" {
 		t.Fatal("editing the schedule left it marked invalid")
 	}
+
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('jobSchedule');
+		i.value = 'every tuesday'; i.dispatchEvent(new Event('input')); })()`)); err != nil {
+		t.Fatalf("set the schedule: %v", err)
+	}
+	// An error toast from somewhere else (a row action) stays: the field
+	// error is no answer to it.
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`toast.error('Job "other" could not be started.')`)); err != nil {
+		t.Fatalf("show an unrelated error: %v", err)
+	}
+	// The submit clears the field error; the refusal shows it again.
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.WaitVisible(chromedp.CSS(`#jobScheduleError`)),
+	)
+	if err != nil {
+		t.Fatalf("submit the bad schedule again: %v", err)
+	}
+	if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); !strings.HasPrefix(got, `Job "other" could not be started.`) {
+		t.Errorf("toast after a field error = %q, want the unrelated error kept", got)
+	}
+
+	// The user leaves the form while the request is in flight: the refusal
+	// comes as a toast, not as an error in a form nobody sees.
+	stubNextJobRequest(t, `await new Promise(r => setTimeout(r, 500)); return f(u, o);`)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+	)
+	if err != nil {
+		t.Fatalf("submit and leave the form: %v", err)
+	}
+	waitJobRequest(t)
+	// The app reads the body after the request has finished: wait for the
+	// toast, bounded.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		got = read("read the feedback", `[document.querySelector('#notice.visible')?.textContent ?? '',
+			String(document.getElementById('jobSchedule').hasAttribute('aria-invalid'))].join('|')`)
+		if strings.HasPrefix(got, "invalid schedule: ") {
+			break
+		}
+	}
+	if !strings.HasPrefix(got, "invalid schedule: ") || !strings.HasSuffix(got, "|false") {
+		t.Errorf("after leaving the form: toast|field marked = %q, want the reason in a toast and the field unmarked", got)
+	}
+	if err = chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#btn-form`))); err != nil {
+		t.Fatalf("back to the form: %v", err)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('jobSchedule');
+		i.value = '@hourly'; i.dispatchEvent(new Event('input')); })()`)); err != nil {
+		t.Fatalf("set the schedule: %v", err)
+	}
+	// A double click sends one request: the second would answer "already
+	// exists" into the emptied form.
+	stubNextJobRequest(t, `return f(u, o);`)
+	sx, sy := center(`#formSubmitBtn`)
+	err = chromedp.Do(ctx,
+		chromedp.MouseClickXY(sx, sy),
+		chromedp.MouseClickXY(sx, sy, chromedp.ClickCount(2)),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody tr.just-saved`)),
 		// The toast fills its live region 50 ms after it clears it, so a
 		// repeated message is announced again.
@@ -107,6 +208,10 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		document.getElementById('liveStatus').textContent`)
 	if want := job + `|Job "` + job + `" created.`; got != want {
 		t.Fatalf("after a save: marked row|announcement = %q, want %q", got, want)
+	}
+	waitJobRequest(t)
+	if got = read("count the requests", `String(window.__jobReq.n)`); got != "1" {
+		t.Errorf("a double click on Create sent %s requests, want 1", got)
 	}
 
 	del := fmt.Sprintf(`#jobs tbody button[data-action="delete"][data-job=%q]`, job)
@@ -131,6 +236,46 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	}
 	if got = read("look for the job", fmt.Sprintf(`String(!!document.querySelector('#jobs tbody tr[data-job-name=%q]'))`, job)); got != "true" {
 		t.Fatal("Escape in the delete confirmation deleted the job")
+	}
+
+	// A double click on Delete opens the dialog and leaves it open; so does
+	// a text selection dragged out of the dialog onto the backdrop.
+	dx, dy := center(del)
+	err = chromedp.Do(ctx,
+		chromedp.MouseClickXY(dx, dy),
+		chromedp.MouseClickXY(dx, dy, chromedp.ClickCount(2)),
+		chromedp.Sleep(200*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("double-click Delete: %v", err)
+	}
+	if got = read("read the dialog", `String(document.getElementById('confirmDialog').open)`); got != "true" {
+		t.Error("a double click on Delete closed the confirmation at once")
+	}
+	got = read("open the dialog", `(() => { const d = document.getElementById('confirmDialog'); if (!d.open) d.showModal();
+		const r = document.getElementById('confirmText').getBoundingClientRect(); return [r.x + 2, r.y + r.height / 2, 5, 5].join(','); })()`)
+	var tx, ty float64
+	if _, err = fmt.Sscanf(got, "%f,%f,", &tx, &ty); err != nil {
+		t.Fatalf("locate the dialog text %q: %v", got, err)
+	}
+	err = chromedp.Do(ctx,
+		chromedp.MouseEvent(chromedp.MousePressed, tx, ty, chromedp.ButtonLeft, chromedp.ClickCount(1)),
+		chromedp.MouseEvent(chromedp.MouseMoved, 5, 5, chromedp.ButtonLeft),
+		chromedp.MouseEvent(chromedp.MouseReleased, 5, 5, chromedp.ButtonLeft, chromedp.ClickCount(1)),
+		chromedp.Sleep(200*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("drag out of the dialog: %v", err)
+	}
+	if got = read("read the dialog", `String(document.getElementById('confirmDialog').open)`); got != "true" {
+		t.Error("a selection dragged onto the backdrop closed the confirmation")
+	}
+	err = chromedp.Do(ctx,
+		chromedp.KeyEvent("\x1b"),
+		chromedp.WaitNotPresent(chromedp.CSS(`#confirmDialog[open]`)),
+	)
+	if err != nil {
+		t.Fatalf("close the confirmation: %v", err)
 	}
 
 	// The poll may rebuild the rows while the dialog is open: closing it
@@ -209,10 +354,18 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	for _, d := range []time.Duration{
 		0, 999, 1500, 1234567, 1500 * time.Microsecond, 2*time.Second + 500*time.Millisecond,
 		10 * time.Second, 90 * time.Minute, 24 * time.Hour, -3 * time.Second,
+		time.Minute + 500, time.Hour + 1, 1500*time.Microsecond + 7,
 	} {
 		got = read("format a duration", fmt.Sprintf(`formatGoDuration(%d)`, int64(d)))
 		if got != d.String() {
 			t.Errorf("formatGoDuration(%d) = %q, Go prints %q", int64(d), got, d.String())
 		}
+	}
+
+	// An empty list reads as "not set", like an empty string.
+	got = read("render an empty list", `(() => { renderConfigTable({config: {Global: {EmptyList: []}}, durations: []});
+		return document.querySelector('#configTable tbody tr td:last-child .visually-hidden')?.textContent ?? ''; })()`)
+	if got != "not set" {
+		t.Errorf("Config value of an empty list = %q, want %q", got, "not set")
 	}
 }

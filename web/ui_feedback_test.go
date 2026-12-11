@@ -6,6 +6,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,8 @@ func TestUIPage_FeedbackMarkup(t *testing.T) {
 	}
 	require.NotContains(t, body, "Use lowercase with hyphens",
 		"the hint stated a rule the server never enforced")
+	require.Less(t, strings.Index(body, `id="jobNameError"`), strings.Index(body, `id="jobNameHint"`),
+		"both field errors sit between the input and its hint")
 }
 
 // TestUI_FeedbackInvariants is a text-level guard on app.js in the style of
