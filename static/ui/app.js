@@ -165,6 +165,9 @@ function focusQuietly(el, opts) {
   tooltipQuiet = true;
   try { el.focus(opts); } finally { tooltipQuiet = false; }
 }
+/* The open-popover selector, null where the Popover API is missing: there
+   the pseudo-class would make closest() and matches() throw. */
+const POPOVER_OPEN = CSS.supports('selector(:popover-open)') ? ':popover-open' : null;
 /* One shared bubble for every [data-custom-tooltip] element, delegated so rows
    re-rendered by the 5s poll need no re-binding. position: fixed uses
    viewport coordinates, so the bubble is immune to overflow-clipping
@@ -200,7 +203,7 @@ function focusQuietly(el, opts) {
     // landmark like the rest of the content (position: fixed makes the
     // parent irrelevant for placement).
     // In the open Menu (a popover, drawn above the page) it goes there too.
-    const host = target.closest('dialog[open], :popover-open') || document.querySelector('main');
+    const host = target.closest(POPOVER_OPEN ? `dialog[open], ${POPOVER_OPEN}` : 'dialog[open]') || document.querySelector('main');
     if (el.parentElement !== host) host.appendChild(el);
     el.textContent = target.dataset.customTooltip;
     el.hidden = false;
@@ -335,15 +338,22 @@ globalThis.addEventListener('storage', (e) => {
 /* ── Nav menu ── */
 /* Below 481px the nav controls are a popover under the Menu button. It
    closes on Escape and outside clicks by itself; these close it when
-   focus moves on past it, which it would cover, and when the window
-   widens, where the controls belong in the bar again. */
+   focus moves anywhere else, which it would cover, and when the window
+   widens, where the controls belong in the bar again. Narrowing hides
+   the closed menu's controls, so focus on one of them moves to Menu. */
 const navControls = document.getElementById('navControls');
-navControls.addEventListener('focusout', (e) => {
-  const to = e.relatedTarget;
-  if (to && !navControls.contains(to) && to.id !== 'navMenuBtn' && navControls.matches(':popover-open')) navControls.hidePopover();
+const navMenuBtn = document.getElementById('navMenuBtn');
+const menuOpen = () => POPOVER_OPEN !== null && navControls.matches(POPOVER_OPEN);
+document.addEventListener('focusin', (e) => {
+  if (menuOpen() && !navControls.contains(e.target) && e.target !== navMenuBtn) navControls.hidePopover();
 });
 matchMedia('(width > 480px)').addEventListener('change', (e) => {
-  if (e.matches && navControls.matches(':popover-open')) navControls.hidePopover();
+  if (e.matches && menuOpen()) navControls.hidePopover();
+});
+// A control that loses focus because it was hidden (the window narrowed,
+// or the menu closed under it) hands focus to Menu, not to <body>.
+navControls.addEventListener('focusout', (e) => {
+  if (!e.relatedTarget && e.target.offsetParent === null && !menuOpen()) navMenuBtn.focus();
 });
 
 /* ── Theme: auto / light / dark ── */

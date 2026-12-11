@@ -19,8 +19,10 @@ import (
 //   - a control's tooltip is drawn above the open menu, not under it;
 //   - Tab past the last control closes the menu, so it does not cover the
 //     control that receives focus next;
+//   - Shift+Tab back past Menu closes it too;
 //   - widening the window past 480px closes it, so the controls go back
-//     into the bar instead of over the heading.
+//     into the bar instead of over the heading, and takes its tooltip;
+//   - narrowing the window moves focus from a control it hides to Menu.
 func TestE2E_WebUI_NavMenu(t *testing.T) {
 	t.Parallel()
 
@@ -48,7 +50,7 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 	ctx, cancelTimeout := context.WithTimeout(browserCtx, 60*time.Second)
 	t.Cleanup(cancelTimeout)
 
-	read := func(what, expr string) string {
+	read := func(t *testing.T, what, expr string) string {
 		t.Helper()
 		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](expr))
 		if err != nil {
@@ -59,7 +61,7 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 	const isOpen = `String(document.getElementById('navControls').matches(':popover-open'))`
 	openMenu := func(t *testing.T) {
 		t.Helper()
-		if read("read the menu", isOpen) == "true" {
+		if read(t, "read the menu", isOpen) == "true" {
 			return
 		}
 		err := chromedp.Do(ctx,
@@ -70,7 +72,7 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open the menu: %v", err)
 		}
-		if read("read the menu", isOpen) != "true" {
+		if read(t, "read the menu", isOpen) != "true" {
 			t.Fatal("Enter on Menu did not open the menu")
 		}
 	}
@@ -100,7 +102,7 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 		}
 		// The bubble ignores the pointer; it takes part in the hit test only
 		// for this measurement.
-		got := read("hit-test the tooltip", `(() => { const tip = document.getElementById('custom-tooltip');
+		got := read(t, "hit-test the tooltip", `(() => { const tip = document.getElementById('custom-tooltip');
 			const r = tip.getBoundingClientRect();
 			tip.style.pointerEvents = 'auto';
 			const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
@@ -114,35 +116,79 @@ func TestE2E_WebUI_NavMenu(t *testing.T) {
 	t.Run("Tab past the last control closes the menu", func(t *testing.T) {
 		openMenu(t)
 		for range 6 {
-			if read("read the focus", `String(document.getElementById('navControls').contains(document.activeElement))`) == "false" &&
-				read("read the focus", `document.activeElement.id`) != "navMenuBtn" {
+			if read(t, "read the focus", `String(document.getElementById('navControls').contains(document.activeElement))`) == "false" &&
+				read(t, "read the focus", `document.activeElement.id`) != "navMenuBtn" {
 				break
 			}
 			if err := chromedp.Do(ctx, chromedp.KeyEvent("\t")); err != nil {
 				t.Fatalf("press Tab: %v", err)
 			}
 		}
-		if got := read("read the focus", `document.activeElement.id || document.activeElement.tagName`); got == "navMenuBtn" {
-			t.Fatalf("focus is still on the Menu button after six Tabs")
+		if read(t, "read the focus", `String(document.getElementById('navControls').contains(document.activeElement) || document.activeElement.id === 'navMenuBtn')`) == "true" {
+			t.Fatal("focus is still in the menu or on Menu after six Tabs")
 		}
-		if read("read the menu", isOpen) != "false" {
+		if read(t, "read the menu", isOpen) != "false" {
 			t.Error("the menu stays open after focus left it, over the control that has focus")
+		}
+	})
+
+	t.Run("Shift+Tab back past Menu closes the menu", func(t *testing.T) {
+		openMenu(t)
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#timezoneSelect`)),
+			chromedp.KeyEvent("\t", chromedp.KeyModifiers(chromedp.ModifierShift)),
+			chromedp.KeyEvent("\t", chromedp.KeyModifiers(chromedp.ModifierShift)),
+		)
+		if err != nil {
+			t.Fatalf("press Shift+Tab twice: %v", err)
+		}
+		if got := read(t, "read the focus", `document.activeElement.id || document.activeElement.tagName`); got == "navMenuBtn" || got == "timezoneSelect" {
+			t.Fatalf("focus is still at %q after two Shift+Tabs", got)
+		}
+		if read(t, "read the menu", isOpen) != "false" {
+			t.Error("the menu stays open after focus left it backwards")
 		}
 	})
 
 	t.Run("widening the window closes the menu", func(t *testing.T) {
 		openMenu(t)
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(700, 800), chromedp.Sleep(200*time.Millisecond)); err != nil {
+		// The theme button's tooltip is up when the window widens.
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#timezoneSelect`)),
+			chromedp.KeyEvent("\t"),
+			chromedp.WaitVisible(chromedp.CSS(`#custom-tooltip.visible`)),
+		)
+		if err != nil {
+			t.Fatalf("show the theme button's tooltip: %v", err)
+		}
+		if err = chromedp.Do(ctx, chromedp.EmulateViewport(700, 800), chromedp.Sleep(200*time.Millisecond)); err != nil {
 			t.Fatalf("widen the window: %v", err)
 		}
-		if read("read the menu", isOpen) != "false" {
+		if read(t, "read the menu", isOpen) != "false" {
 			t.Error("the menu stays open at 700px, drawn over the heading")
 		}
-		got := read("read the bar", `(() => { const r = document.getElementById('themeBtn').getBoundingClientRect();
+		got := read(t, "read the bar", `(() => { const r = document.getElementById('themeBtn').getBoundingClientRect();
 			const b = document.querySelector('nav').getBoundingClientRect();
 			return String(r.width > 0 && r.top >= b.top && r.bottom <= b.bottom); })()`)
 		if got != "true" {
 			t.Error("at 700px the theme button is not in the navigation bar")
+		}
+		if read(t, "read the tooltip", `String(document.getElementById('custom-tooltip').hidden)`) != "true" {
+			t.Error("the menu's tooltip stays where the menu was")
+		}
+	})
+
+	t.Run("narrowing the window moves focus from a hidden control to Menu", func(t *testing.T) {
+		err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#themeBtn`)),
+			chromedp.EmulateViewport(400, 800),
+			chromedp.Sleep(200*time.Millisecond),
+		)
+		if err != nil {
+			t.Fatalf("narrow the window: %v", err)
+		}
+		if got := read(t, "read the focus", `document.activeElement.id || document.activeElement.tagName`); got != "navMenuBtn" {
+			t.Errorf("focus after narrowing = %q, want navMenuBtn", got)
 		}
 	})
 }

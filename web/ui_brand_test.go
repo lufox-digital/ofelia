@@ -83,8 +83,10 @@ func TestUI_BrandSources(t *testing.T) {
 	}))
 	require.GreaterOrEqual(t, checked, 7, "app.js, styles.css and the templates were all read")
 
-	css, err := static.UI.ReadFile("ui/styles.css")
+	cssRaw, err := static.UI.ReadFile("ui/styles.css")
 	require.NoError(t, err)
+	// A CRLF checkout must not fail the needles that span a line break.
+	css := strings.ReplaceAll(string(cssRaw), "\r\n", "\n")
 	for needle, why := range map[string]string{
 		"--pico-box-shadow: none;":                                                                         "no drop shadows on Pico's cards, dialogs and dropdowns",
 		"--pico-card-box-shadow: none;":                                                                    "no drop shadows on dialogs",
@@ -93,13 +95,13 @@ func TestUI_BrandSources(t *testing.T) {
 		".mono { font-family: var(--lx-font-mono); }":                                                      "schedules, commands and config keys follow it",
 		"td.mono { font-size: .8125em; }":                                                                  "table code text keeps its size under the named family",
 		"letter-spacing: .02em;\n  white-space: nowrap; }":                                                 "nav button labels never break mid-word",
-		".stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: CanvasText; }": "the failing icon stays visible in forced colors",
+		".stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: ButtonText; }": "the failing icon stays visible in forced colors",
 		"dialog > article { border: var(--border-thin); }":                                                 "dialogs keep an edge without a shadow",
 		"#navControls:not(:popover-open) { display: none; }":                                               "the closed menu stays hidden on narrow screens",
 	} {
-		require.Contains(t, string(css), needle, why)
+		require.Contains(t, css, needle, why)
 	}
-	require.NotContains(t, string(css), "--pico-font-family-emoji", "no emoji fallback in the text stack")
+	require.NotContains(t, css, "--pico-font-family-emoji", "no emoji fallback in the text stack")
 }
 
 // TestUI_BrandAssetsServed fetches the brand files through the UI handler:

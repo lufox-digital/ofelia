@@ -544,9 +544,10 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 .stat-card.alert .stat-value::after { content: ""; display: inline-block; width: .8em; height: .8em;
   margin-left: .25em; vertical-align: -.05em; background-color: currentColor;
   -webkit-mask: var(--icon-warning) center / contain no-repeat; mask: var(--icon-warning) center / contain no-repeat; }
-/* Forced colours replace the background the mask shows. */
+/* Forced colors replace the background the mask shows. */
 @media (forced-colors: active) {
-  .stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: CanvasText; }
+  /* The Failing card is a button: its text, and so the icon, is ButtonText. */
+  .stat-card.alert .stat-value::after { forced-color-adjust: none; background-color: ButtonText; }
 }
 /* The Failing card doubles as a filter toggle. */
 #statFailing { cursor: pointer; }
