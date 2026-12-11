@@ -81,9 +81,9 @@ func TestE2E_WebUI_NextCardNames(t *testing.T) {
 		}
 	}
 
-	// No name is cut off, and the cards stay one grid: no horizontal
-	// overflow, no overlap, and the three cards share a row where the
-	// viewport fits three columns.
+	// No name is cut off or split at a line break, and the cards stay one
+	// grid: no horizontal overflow, no overlap, and the three cards share a
+	// row where the viewport fits three columns.
 	layout := `(() => { const card = document.getElementById('statNext');
 		const cut = [card, ...card.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 0.5 && getComputedStyle(e).overflowX !== 'visible')
 			.map(e => e.className || e.tagName);
@@ -91,7 +91,8 @@ func TestE2E_WebUI_NextCardNames(t *testing.T) {
 		const cards = Array.from(stats.children).map(e => e.getBoundingClientRect());
 		const overlap = cards.some((a, i) => cards.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5));
 		const tops = new Set(cards.map(r => Math.round(r.top))).size;
-		return [cut.join(','), stats.scrollWidth > stats.clientWidth + 0.5, document.documentElement.scrollWidth > document.documentElement.clientWidth, overlap, tops].join('|'); })()`
+		const split = Array.from(card.querySelectorAll('.stat-job-item')).filter(e => new Set(Array.from(e.getClientRects(), r => Math.round(r.top))).size > 1).map(e => e.textContent);
+		return [cut.join(','), stats.scrollWidth > stats.clientWidth + 0.5, document.documentElement.scrollWidth > document.documentElement.clientWidth, overlap, tops, split.join(' ')].join('|'); })()`
 	for _, width := range []int64{1440, 375} {
 		for _, compact := range []bool{false, true} {
 			err := chromedp.Do(ctx,
@@ -109,6 +110,11 @@ func TestE2E_WebUI_NextCardNames(t *testing.T) {
 			}
 			if width == 1440 && parts[4] != "1" {
 				t.Errorf("width %d compact %t: stat cards on %s rows, want 1", width, compact, parts[4])
+			}
+			// A line breaks between names: each name with its comma is
+			// one box, however many lines a long name itself needs.
+			if parts[5] != "" {
+				t.Errorf("width %d compact %t: names split across lines: %q, want each name in one piece", width, compact, parts[5])
 			}
 		}
 	}
