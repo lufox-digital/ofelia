@@ -492,7 +492,8 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clear the form: %v", err)
 	}
-	read("type a very long name", `(document.getElementById('jobName').value = 'x'.repeat(2999) + '\u{1F600}', '')`)
+	// An emoji at code point 59, where a cut by UTF-16 units would split it.
+	read("type a very long name", `(document.getElementById('jobName').value = 'x'.repeat(58) + '\u{1F600}' + 'x'.repeat(2940), '')`)
 	err = chromedp.Do(ctx,
 		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
 		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo hi"),
@@ -512,7 +513,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Fatalf("answer the held request: %v", err)
 	}
 	waitJobRequest(t)
-	want = `Job "` + strings.Repeat("x", 59) + `…" was not created: `
+	want = `Job "` + strings.Repeat("x", 58) + "\U0001F600…\" was not created: "
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if got = read("read the toast", `document.querySelector('#notice.visible')?.textContent ?? ''`); strings.HasPrefix(got, want) {
 			break
