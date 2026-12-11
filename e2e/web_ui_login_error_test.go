@@ -66,10 +66,13 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 		invalid    = "Invalid username or password."
 		errorText  = `document.getElementById('loginError').textContent`
 		showsError = errorText + ` === '` + invalid + `'`
-		// Every text the alert has held since the observer started, in order.
-		observe = `globalThis.alertTexts = [];
-			new MutationObserver(() => alertTexts.push(document.getElementById('loginError').textContent))
-				.observe(document.getElementById('loginError'), {childList: true, characterData: true, subtree: true});`
+		// Every text the alert has held since the observer started, in order,
+		// and where the submit button stood at each.
+		observe = `globalThis.alertTexts = []; globalThis.buttonTops = new Set();
+			new MutationObserver(() => {
+				alertTexts.push(document.getElementById('loginError').textContent);
+				buttonTops.add(document.getElementById('loginSubmit').getBoundingClientRect().top);
+			}).observe(document.getElementById('loginError'), {childList: true, characterData: true, subtree: true});`
 	)
 	// The first failure waits for the message; the second, whose message is
 	// already on screen, for the observer to have seen the alert refilled.
@@ -139,5 +142,10 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 	}
 	if emptied < 0 || texts[len(texts)-1] != invalid {
 		t.Fatalf("alert texts during the second failure = %q; want it emptied and then refilled with %q", texts, invalid)
+	}
+	// The emptied line keeps its height: the button does not jump.
+	tops, err := chromedp.Run(ctx, chromedp.Evaluate[int](`buttonTops.size`))
+	if err != nil || tops != 1 {
+		t.Fatalf("the sign-in button stood at %d positions while the error was refilled (err %v), want 1", tops, err)
 	}
 }
