@@ -1711,7 +1711,6 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
     if (formState !== savingState) toast.info('A save is still in progress. Submit again when it has finished.');
     return;
   }
-  savingState = formState;
   setSaving(true);
   try {
     await saveJob();
@@ -1743,6 +1742,7 @@ async function saveJob() {
   // deliberately resumed mid-edit.
   clearFieldErrors();
   const state = formState;
+  savingState = state; // after clearFieldErrors(), which counts as a change
   const form = document.getElementById('jobForm');
   // The form has been left, changed, cleared or filled with another job
   // since the submit (a left panel is hidden, so it has no offsetParent).

@@ -109,6 +109,12 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	if got := read("count the saves", `String(window.__saves) + '|' + String(`+busy+`)`); got != "1|true" {
 		t.Fatalf("save requests|button busy while the first is in flight = %q, want 1|true", got)
 	}
+	// The repeats on the unchanged form are silent: the button shows the
+	// save. (A toast fills its live region 50 ms after it is shown.)
+	time.Sleep(300 * time.Millisecond)
+	if got := read("read the live region", `document.getElementById('liveStatus').textContent`); strings.HasPrefix(got, "A save is still in progress") {
+		t.Fatalf("a double click on the unchanged form announced %q, want silence", got)
+	}
 	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
 		t.Fatalf("answer the held save: %v", err)
 	}
