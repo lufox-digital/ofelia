@@ -1402,8 +1402,9 @@ const loginError = document.getElementById('loginError');
 const loginSubmit = document.getElementById('loginSubmit');
 const logoutBtn = document.getElementById('logoutBtn');
 
-/* A call without a message (every poll and request that hits a 401) only
-   makes sure the dialog is open. With the dialog already open it keeps
+/* A call without a message (every request that hits a 401 while the
+   dialog is open, and the poll and auth check) only makes sure the dialog
+   is open. With the dialog already open it keeps
    the error shown: the poll runs on behind the dialog and would otherwise
    blank "Invalid username or password." before it was read. */
 function showLogin(message) {
@@ -1533,7 +1534,9 @@ async function apiPost(url, body, {onError} = {}) {
     return false;
   }
   if (resp.status === 401) {
-    showLogin('Your session has expired. Sign in again.');
+    // A late 401 with the dialog already open must not replace the error
+    // of the attempt the user is reading.
+    showLogin(loginDialog.open ? undefined : 'Your session has expired. Sign in again.');
     return false;
   }
   // The body read can also reject (connection dropped mid-response) —

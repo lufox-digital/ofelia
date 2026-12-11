@@ -17,11 +17,12 @@ import (
 // TestE2E_WebUI_LoginErrorSurvivesAndRepeats pins two defects of the
 // sign-in error (https://github.com/lufox-digital/ofelia/issues/1007):
 //
-//   - a request sent before the dialog opened (the poll, a history load)
-//     can answer 401 after the user's failed attempt. Its handler calls
-//     showLogin() without a message, which blanked "Invalid username or
-//     password." before the user could read it. The poll itself pauses
-//     while the dialog is open, so the test makes that late call directly;
+//   - a request sent before the dialog opened (the poll, a history load,
+//     a row action) can answer 401 after the user's failed attempt. Its
+//     handler blanked "Invalid username or password." (showLogin() without
+//     a message) or replaced it with "Your session has expired." (apiPost)
+//     before the user could read it. The poll itself pauses while the
+//     dialog is open, so the test makes those late calls directly;
 //   - a second failed attempt wrote the same text into the role="alert"
 //     element, an unchanged alert that screen readers do not announce
 //     again. The element must be emptied before it is refilled.
@@ -106,6 +107,14 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 	got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`showLogin(), `+errorText))
 	if err != nil || got != invalid {
 		t.Fatalf("sign-in error after a late 401 = %q (err %v), want %q kept", got, err, invalid)
+	}
+	// The same from an action's request, which answers 401 for real: the
+	// server has no session to run the job with.
+	got, err = chromedp.Run(ctx, chromedp.Evaluate[string](
+		`apiPost('/api/jobs/run', {name: 'e2e-web-login-error'}).then(() => `+errorText+`)`,
+		chromedp.EvalAwaitPromise))
+	if err != nil || got != invalid {
+		t.Fatalf("sign-in error after an action's late 401 = %q (err %v), want %q kept", got, err, invalid)
 	}
 
 	// A second identical failure: the alert must be emptied, then refilled.
