@@ -29,6 +29,10 @@ type dashboardResponse struct {
 	Disabled []apiJob `json:"disabled"`
 	Removed  []apiJob `json:"removed"`
 	Config   any      `json:"config"`
+	// ConfigDurations lists the dotted paths in Config that hold a
+	// time.Duration, which JSON encodes as plain nanoseconds; the UI
+	// formats those as 24h0m0s. Additive, see configDurationPaths.
+	ConfigDurations []string `json:"configDurations,omitempty"`
 	// History carries the runs of the job named in the ?history= query
 	// parameter, so an open history view does not need its own poll
 	// request. Null when the parameter is absent or names no job — a
@@ -75,11 +79,14 @@ func (s *Server) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	// UI renders the lists without deduplicating by name — so it showed
 	// as two rows until the next tick healed it.
 	active, disabled, removed := s.scheduler.GetJobSnapshot()
+	cfg, durations := configView(s.config)
 	resp := dashboardResponse{
 		Jobs:     s.buildAPIJobs(active),
 		Disabled: s.buildAPIJobs(disabled),
 		Removed:  s.buildAPIRemovedJobs(removed),
-		Config:   stripJobs(s.config),
+		Config:   cfg,
+
+		ConfigDurations: durations,
 	}
 	if name := r.URL.Query().Get("history"); name != "" {
 		if hist, ok := s.buildAPIHistory(name); ok {

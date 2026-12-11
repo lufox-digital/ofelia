@@ -258,7 +258,10 @@ main.container { flex: 1 0 auto; width: 100%; }
   border-bottom: var(--border-thin); padding: .4rem var(--layout-pad-x); margin: 0;
   display: flex; align-items: center; justify-content: flex-start; gap: 1.25rem; }
 .nav-right { display: flex; align-items: center; gap: .75rem; margin-left: auto; }
-td.wrap { white-space: normal; word-break: break-all; }
+/* overflow-wrap breaks at spaces first and splits a word only when it
+   cannot fit on a line of its own; word-break: break-all split every
+   command mid-word ("sle / ep 4"). */
+td.wrap { white-space: normal; overflow-wrap: anywhere; }
 .mono { font-family: monospace; }
 
 /* Ghost buttons — the shared reset for buttons that render as plain
@@ -445,6 +448,8 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
      accessibility tree instead of lingering there at opacity 0. */
   visibility: hidden; transition: opacity .2s, transform .2s, visibility 0s linear .2s; }
 #notice.visible { transform: none; visibility: visible; transition-delay: 0s; }
+/* A job name without break points (up to 256 characters) wraps inside. */
+#notice span { min-width: 0; overflow-wrap: anywhere; }
 /* An error stays until dismissed and its text can be selected and copied;
    the rest of the toast, and a transient toast entirely, lets clicks
    through to the rows beneath it. */
@@ -513,6 +518,9 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
 /* Micro labels — the shared muted-uppercase treatment for stat-card
    labels and the duration cell's last/avg/max prefixes. (Form section
    titles use the same uppercase treatment, declared in their own rule.) */
+/* A job name inside a stat label keeps its case: names are
+   case-sensitive identifiers. */
+.stat-card .stat-label .stat-job { text-transform: none; letter-spacing: normal; }
 .stat-card .stat-label,
 .dur-cell .dur-line small { font-size: var(--fs-2xs); text-transform: uppercase;
   letter-spacing: .04em; color: var(--pico-muted-color); }
@@ -575,6 +583,53 @@ th[data-sort].sort-desc::after { opacity: 1; background-color: var(--pico-primar
    .selected on it), share the same highlight — one rule so they never drift. */
 #jobs tbody tr:hover td,
 #jobs tbody tr.selected td { background-color: var(--row-hover); }
+
+/* The Actions column stays in view when the table is wider than its
+   container (compact density with a long job name or command): sticky
+   at the right edge, with an opaque background so the cells scrolling
+   underneath do not show through. The row's own tint (stripe, hover,
+   selected, just saved) is layered over the page colour as an image,
+   because the tints are translucent. */
+#jobs.striped thead th:last-child,
+#jobs.striped tbody tr td:last-child:not([colspan]) { position: sticky; right: 0; z-index: 1;
+  background-color: var(--page-surface);
+  background-image: linear-gradient(var(--sticky-tint, transparent), var(--sticky-tint, transparent));
+  border-left: var(--border-thin); }
+#jobs.striped tbody tr:nth-child(odd) td:last-child { --sticky-tint: var(--row-stripe); }
+#jobs.striped tbody tr:hover td:last-child,
+#jobs.striped tbody tr.selected td:last-child { --sticky-tint: var(--row-hover); }
+/* A job just created or updated: the row is marked until the next
+   refresh after a few seconds (app.js justSaved). */
+#jobs tbody tr.just-saved td { background-color: var(--row-hover); }
+#jobs tbody tr.just-saved td:first-child { box-shadow: inset 3px 0 0 var(--pico-primary); }
+#jobs.striped tbody tr.just-saved td:last-child { --sticky-tint: var(--row-hover); }
+/* Long names wrap in compact density as well; nowrap made a 75-character
+   name push Edit, Pause and Delete out of view. */
+body.compact #jobs td:nth-child(2) { white-space: normal; max-width: 18rem; overflow-wrap: anywhere; }
+
+/* Connection banner (app.js connection): shown after two refreshes in a
+   row failed, hidden by the next one that succeeds. */
+.conn-banner { display: block; margin: 0 0 .75rem; padding: .5rem .8rem; border: var(--border-thin);
+  border-left: 3px solid var(--pico-del-color); border-radius: var(--pico-border-radius);
+  background: var(--pico-card-background-color); font-size: var(--fs-sm); }
+.conn-banner[hidden] { display: none; }
+.conn-region { display: block; }
+
+/* Field errors under the job form's inputs */
+.field-error { margin: .2rem 0 0; font-size: var(--fs-xs); color: var(--pico-del-color); }
+.field-error[hidden] { display: none; }
+
+/* The removed-jobs table is shown only with content; the empty state
+   explains what lands there. */
+#removedTableWrap[hidden] { display: none; }
+
+/* Delete confirmation dialog */
+#confirmDialog article { max-width: 28rem; }
+#confirmDialog footer { display: flex; justify-content: flex-end; gap: .5rem; }
+#confirmDialog footer button { width: auto; margin: 0; }
+/* Text in the page colour: white reached only 3.05:1 on the dark theme's
+   lighter red. */
+#confirmDialog .danger { background: var(--pico-del-color); border-color: var(--pico-del-color); color: var(--page-surface); }
 /* The name is set in ink with a brand-blue underline. Brand-blue text
    reached only 4.14:1 on the light theme's striped rows (WCAG 1.4.3);
    ink keeps 13:1 or more on every row state (plain, striped, hover,

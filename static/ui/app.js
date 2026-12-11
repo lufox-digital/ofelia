@@ -600,12 +600,16 @@ function updateStats(active, disabled) {
     }
   });
   if (nextJobs.length > 0) {
-    const label = nextJobs.length === 1
-      ? `Next · ${nextJobs[0]}`
-      : `Next · ${nextJobs[0]} +${nextJobs.length - 1}`;
     // Tooltip carries the full list — the label ellipsizes long names
     // and hides everything behind the +N.
-    setStat('statNext', formatTimeOnly(nextAtStr), label, false, nextJobs.join('\n'));
+    setStat('statNext', formatTimeOnly(nextAtStr), '', false, nextJobs.join('\n'));
+    // The job name keeps its case (names are case-sensitive); only the
+    // "Next" label is set in capitals.
+    const lbl = document.querySelector('#statNext .stat-label');
+    const job = document.createElement('span');
+    job.className = 'stat-job';
+    job.textContent = nextJobs[0];
+    lbl.replaceChildren('Next · ', job, nextJobs.length > 1 ? ` +${nextJobs.length - 1}` : '');
   } else {
     setStat('statNext', '–', 'Next run', false);
   }
@@ -722,6 +726,7 @@ function renderJobRows(tbody) {
     const tr = document.createElement('tr');
     tr.dataset.jobName = j.name;
     if (j.name === selectedJob) tr.classList.add('selected');
+    if (justSaved?.name === j.name && Date.now() < justSaved.until) tr.classList.add('just-saved');
 
     const eName = escapeHtml(j.name);
     const configOwned = j.origin === 'ini' || j.origin === 'label';
@@ -1140,16 +1145,19 @@ function renderRemoved(jobs) {
   const tbody = document.querySelector('#removedJobs tbody');
   const badge = document.getElementById('badgeRemoved');
   const empty = document.getElementById('removedEmpty');
+  const wrap = document.getElementById('removedTableWrap');
   tbody.innerHTML = '';
 
+  // The empty state replaces the table: a header row above "No removed
+  // jobs." read as a table with nothing in it.
+  wrap.hidden = jobs.length === 0;
+  empty.hidden = jobs.length !== 0;
   if (jobs.length === 0) {
     badge.style.display = 'none';
-    empty.style.display = '';
     return;
   }
   badge.textContent = jobs.length;
   badge.style.display = '';
-  empty.style.display = 'none';
 
   const frag = document.createDocumentFragment();
   jobs.forEach(j => {
@@ -1172,7 +1180,34 @@ function renderRemoved(jobs) {
 }
 
 /* ── Config ── */
-function renderConfigTable(cfg) {
+/* Go durations arrive as nanoseconds; the server lists their paths
+   (configDurations) and they are shown the way Go prints them. */
+function formatGoDuration(ns) {
+  if (ns === 0) return '0s';
+  const sign = ns < 0 ? '-' : '';
+  let n = Math.abs(ns);
+  if (n < 1e3) return `${sign}${n}ns`;
+  // Go prints all significant digits of the unit: 1.234567ms, 1.5µs.
+  // Trimmed as text: a number below 1e-6 would print as 5e-7.
+  // Trailing zeros are cut by a loop: a regex like /\.?0+$/ backtracks.
+  const digits = (x, places) => {
+    const s = x.toFixed(places);
+    let end = s.length;
+    while (s[end - 1] === '0') end--;
+    if (s[end - 1] === '.') end--;
+    return s.slice(0, end);
+  };
+  if (n < 1e6) return `${sign}${digits(n / 1e3, 3)}µs`;
+  if (n < 1e9) return `${sign}${digits(n / 1e6, 6)}ms`;
+  const h = Math.floor(n / 3.6e12); n -= h * 3.6e12;
+  const m = Math.floor(n / 6e10); n -= m * 6e10;
+  const s = `${digits(n / 1e9, 9)}s`;
+  if (h) return `${sign}${h}h${m}m${s}`;
+  if (m) return `${sign}${m}m${s}`;
+  return sign + s;
+}
+function renderConfigTable({config: cfg, durations}) {
+  const durationPaths = new Set(durations);
   const tbody = document.querySelector('#configTable tbody');
   tbody.innerHTML = '';
   // The server can legally send "config": null (stripJobs of a nil
@@ -1181,7 +1216,12 @@ function renderConfigTable(cfg) {
   const frag = document.createDocumentFragment();
   function addRow(k, v) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td class="mono">${escapeHtml(k)}</td><td>${escapeHtml(v)}</td>`;
+    if (durationPaths.has(k) && typeof v === 'number') v = formatGoDuration(v);
+    // An empty value or list reads as "not set", not as a blank cell.
+    const cell = v === '' || (Array.isArray(v) && v.every(x => x === ''))
+      ? '<span aria-hidden="true">—</span><span class="visually-hidden">not set</span>'
+      : escapeHtml(v);
+    tr.innerHTML = `<td class="mono">${escapeHtml(k)}</td><td>${cell}</td>`;
     frag.appendChild(tr);
   }
   // Job collections are shown in their own tabs, not as config rows.
@@ -1424,7 +1464,12 @@ logoutBtn.addEventListener('click', async () => {
 });
 
 /* ── Actions ── */
-async function apiPost(url, body) {
+/* onError(message, field) is offered every failure but a 401 (which
+   opens the sign-in): a refusal, with the request field it names
+   (X-Error-Field) or null, and a network error, with null. When it
+   returns true it has shown the message itself, and apiPost shows no
+   toast. */
+async function apiPost(url, body, {onError} = {}) {
   let resp;
   try {
     resp = await fetch(url, {
@@ -1436,7 +1481,8 @@ async function apiPost(url, body) {
     // fetch itself rejected (network drop, daemon restarting): without
     // this the rejection escapes every caller unhandled and the user
     // gets no feedback at all.
-    toast.error('Network error — request failed.');
+    const message = 'Network error — request failed.';
+    if (!onError?.(message, null)) toast.error(message);
     return false;
   }
   if (resp.status === 401) {
@@ -1445,7 +1491,11 @@ async function apiPost(url, body) {
   }
   // The body read can also reject (connection dropped mid-response) —
   // fall back to the status line rather than escaping the caller.
-  if (!resp.ok) toast.error(await resp.text().catch(() => '') || `Request failed (${resp.status})`);
+  if (!resp.ok) {
+    const message = (await resp.text().catch(() => '')).trim() || `Request failed (${resp.status})`;
+    const field = resp.headers.get('X-Error-Field');
+    if (!onError?.(message, field)) toast.error(message);
+  }
   return resp.ok;
 }
 /* One factory for the four row actions: endpoint + success wording is
@@ -1454,7 +1504,7 @@ async function apiPost(url, body) {
    there is no unconfirmed delete entry point to call by mistake. */
 function jobAction(endpoint, past, confirmMsg) {
   return async (name) => {
-    if (confirmMsg && !globalThis.confirm(confirmMsg(name))) return;
+    if (confirmMsg && !(await confirmDialog(confirmMsg(name)))) return;
     if (await apiPost(endpoint, {name})) toast.success(`Job "${name}" ${past}.`);
     void refresh();
   };
@@ -1463,7 +1513,39 @@ const runJob = jobAction('/api/jobs/run', 'started');
 const disableJob = jobAction('/api/jobs/disable', 'paused');
 const enableJob = jobAction('/api/jobs/enable', 'resumed');
 const deleteJob = jobAction('/api/jobs/delete', 'deleted',
-  n => `Delete job "${n}"? This cannot be undone.`);
+  n => `Job "${n}" will be deleted. This cannot be undone.`);
+
+/* The delete confirmation, in the page's own styles. Resolves true for
+   Delete, false for Cancel, Escape or a click on the backdrop. Cancel
+   has focus when it opens, so Enter alone never deletes; when it closes,
+   the browser returns focus to the button that opened it (or the jobs
+   table's focus restore finds the next row). */
+const confirmDialogEl = document.getElementById('confirmDialog');
+function confirmDialog(message) {
+  document.getElementById('confirmText').textContent = message;
+  confirmDialogEl.returnValue = '';
+  // The poll keeps running while the dialog is open and may rebuild the
+  // row of the button that opened it: remember that button by job.
+  const tbody = document.querySelector('#jobs tbody');
+  const origin = captureJobsFocus(tbody);
+  confirmDialogEl.showModal();
+  document.getElementById('confirmCancel').focus();
+  return new Promise((resolve) => {
+    confirmDialogEl.addEventListener('close', () => {
+      if (origin && !tbody.contains(document.activeElement)) restoreJobsFocus(tbody, origin);
+      resolve(confirmDialogEl.returnValue === 'ok');
+    }, {once: true});
+  });
+}
+document.getElementById('confirmOk').addEventListener('click', () => confirmDialogEl.close('ok'));
+document.getElementById('confirmCancel').addEventListener('click', () => confirmDialogEl.close('cancel'));
+// A click on the backdrop cancels, but not the second click of a double
+// click on Delete, nor a text selection dragged out of the dialog.
+let pressedOnBackdrop = false;
+confirmDialogEl.addEventListener('pointerdown', (e) => { pressedOnBackdrop = e.target === confirmDialogEl; });
+confirmDialogEl.addEventListener('click', (e) => {
+  if (e.target === confirmDialogEl && pressedOnBackdrop && e.detail < 2) confirmDialogEl.close('cancel');
+});
 
 /* ── Form: type descriptions ── */
 const typeDescriptions = {
@@ -1503,6 +1585,55 @@ function updateFormChrome() {
   }
 }
 
+/* ── Form: field errors ──
+   A 400 that names a field (X-Error-Field) is shown under that field:
+   aria-invalid marks it, aria-describedby points at the message before
+   the hint, and focus moves there so the message is read out at once. */
+const FIELD_INPUTS = { name: 'jobName', schedule: 'jobSchedule' };
+function showFieldError(field, message) {
+  const id = FIELD_INPUTS[field];
+  if (!id) return false;
+  const input = document.getElementById(id);
+  // The name is read-only while editing, so it cannot be the field to fix.
+  if (input.readOnly) return false;
+  const err = document.getElementById(id + 'Error');
+  err.textContent = message;
+  err.hidden = false;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', `${id}Error ${id}Hint`);
+  input.focus();
+  return true;
+}
+function clearFieldError(id) {
+  const input = document.getElementById(id);
+  const err = document.getElementById(id + 'Error');
+  err.hidden = true;
+  err.textContent = '';
+  input.removeAttribute('aria-invalid');
+  input.setAttribute('aria-describedby', id + 'Hint');
+}
+// Counts changes to the form: each submit, edit, reset and user input
+// starts a new state of it, and an answer for an older one must not mark
+// fields that now show something else.
+let formState = 0;
+function clearFieldErrors() {
+  formState++;
+  Object.values(FIELD_INPUTS).forEach(clearFieldError);
+}
+// Any change to the form makes an answer still in flight one for an older
+// state of it.
+document.getElementById('jobForm').addEventListener('input', () => { formState++; });
+// Editing a marked field takes the mark away; the server checks again on submit.
+Object.values(FIELD_INPUTS).forEach((id) => {
+  document.getElementById(id).addEventListener('input', () => clearFieldError(id));
+});
+
+/* A job just created or updated: its row is marked and scrolled into
+   view so the result of the submit is visible, and the mark is dropped
+   by the first render after JUST_SAVED_MS. */
+const JUST_SAVED_MS = 6000;
+let justSaved = null;
+
 /* ── Form: submit ── */
 document.getElementById('jobForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1521,12 +1652,39 @@ document.getElementById('jobForm').addEventListener('submit', async e => {
   const exec = execEl ? execEl.checked : false;
   const user = document.getElementById('jobUser').value;
   const url = editing ? '/api/jobs/update' : '/api/jobs/create';
+  // Read before the request: the user may open another job meanwhile.
+  const done = editing ? 'updated' : 'created';
   // A paused job stays paused across an update: the scheduler updates
   // disabled entries in place. Restoring the pause from here would take a
   // second, non-atomic request and would re-pause a job another tab had
   // deliberately resumed mid-edit.
-  const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user});
+  clearFieldErrors();
+  const state = formState;
+  const form = document.getElementById('jobForm');
+  // A refusal for a form the user has left (its panel is hidden, so it has
+  // no offsetParent), changed, cleared or filled with another job meanwhile
+  // comes as a toast that names the job it is about.
+  const ok = await apiPost(url, {name,type,schedule,command,image,container,file,service,exec,user},
+    {onError: (message, field) => {
+      const stale = state !== formState || form.offsetParent === null;
+      // Not shown at a field: apiPost shows the message as a toast.
+      if (!stale) return showFieldError(field, message);
+      // A name of any length can reach here (the server refuses one over
+      // 256 bytes); cut by code points, so no surrogate pair is split.
+      const chars = [...name];
+      const shown = chars.length > 60 ? chars.slice(0, 59).join('') + '…' : name;
+      toast.error(`Job "${shown}" was not ${done}: ${message}`);
+      return true;
+    }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
+  toast.success(`Job "${name}" ${done}.`);
+  const saved = justSaved = {name, until: Date.now() + JUST_SAVED_MS};
+  // Also unmarked when no refresh re-renders the table in that time; a
+  // later save keeps its own mark.
+  setTimeout(() => {
+    if (justSaved !== saved) return;
+    document.querySelectorAll('#jobs tbody tr.just-saved').forEach(r => r.classList.remove('just-saved'));
+  }, JUST_SAVED_MS);
   editing = null;
   resetForm();
   switchTab('jobs');
@@ -1568,6 +1726,7 @@ document.getElementById('jobExec')?.addEventListener('change', (e) => {
 function editJob(name) {
   const j = jobByName(name);
   if (!j) return;
+  clearFieldErrors();
   const nameEl = document.getElementById('jobName');
   nameEl.value = j.name;
   // The API cannot rename a job; an editable name would silently create
@@ -1612,6 +1771,7 @@ function resetForm() {
   nameEl.readOnly = false;
   delete nameEl.dataset.customTooltip;
   editing = null;
+  clearFieldErrors();
   updateFormChrome();
   updateTypeFields();
 }
@@ -1708,6 +1868,40 @@ let dashboardCache = null;
 // would starve forever — blank on first load, frozen afterwards.
 let refreshSeq = 0;
 let adoptedSeq = 0;
+
+/* Connection banner: the poll keeps the last good state on a failed
+   refresh, so without a notice a stopped daemon looked like a quiet one
+   (next-run times in the past, running dots that never stop). Two
+   failures in a row show the banner; the first refresh that succeeds,
+   with new data or the same, removes it. The wording holds for every
+   cause: no connection, 429 from the rate limiter, 5xx, a broken body. */
+const connection = (() => {
+  const banner = document.getElementById('connBanner');
+  let failures = 0;
+  let lastOk = null;
+  let lastReason = '';
+  return {
+    ok() {
+      failures = 0;
+      lastOk = new Date();
+      if (!banner.hidden) banner.hidden = true;
+    },
+    failed(reason) {
+      failures++;
+      lastReason = reason;
+      if (failures < 2) return;
+      const asOf = lastOk ? ` Showing data as of ${formatTimeOnly(lastOk.toISOString())}.` : '';
+      // No running count in the text: the banner sits in a live region,
+      // and a text that changed every tick would be read out every 5s.
+      // Written when the banner appears: the reason can alternate between
+      // ticks (a refused connection, then a 502 from a proxy).
+      if (!banner.hidden) return;
+      banner.textContent = `The dashboard is not updating: refreshes are failing (${lastReason}).${asOf} Retrying every 5 seconds.`;
+      banner.hidden = false;
+    },
+  };
+})();
+
 async function refresh() {
   // No session: every poll would answer 401 until the user signs in, and
   // each one would count against the per-IP rate limit. A successful
@@ -1735,29 +1929,40 @@ async function refresh() {
       showLogin();
       return;
     }
-    if (!resp.ok) return; // transient failure: keep showing the last state
+    if (!resp.ok) { // transient failure: keep showing the last state
+      connection.failed(`HTTP ${resp.status}`);
+      return;
+    }
     text = await resp.text();
   } catch {
-    // Network drop (daemon restart, offline): keep the last state.
+    // Network drop (daemon restart, offline): keep the last state. A newer
+    // request that already succeeded makes this one no failure to report.
+    if (seq <= adoptedSeq) return;
+    connection.failed('no connection to the daemon');
     return;
   }
   if (seq <= adoptedSeq) return; // outpaced while the body streamed
   // Identical payload: nothing changed server-side, skip the DOM rebuild.
   // Still adopted: an older in-flight response must not later repaint a
   // transient state on top of this confirmation.
-  if (text === lastDashboardPayload) { adoptedSeq = seq; return; }
+  if (text === lastDashboardPayload) { adoptedSeq = seq; connection.ok(); return; }
   let d;
   try {
     d = JSON.parse(text);
   } catch (err) {
+    connection.failed('unreadable response');
     return; // 200 with a non-JSON body (misbehaving proxy): keep the last state
   }
   // A 200 with JSON of the wrong shape (same misbehaving-proxy class as
   // above, or server/client version skew) must not reach the renderers
   // half-applied: nothing is cached or painted from it, so a good
   // payload next tick renders normally.
-  if (!Array.isArray(d.jobs) || !Array.isArray(d.disabled) || !Array.isArray(d.removed)) return;
+  if (!Array.isArray(d.jobs) || !Array.isArray(d.disabled) || !Array.isArray(d.removed)) {
+    connection.failed('unexpected response');
+    return;
+  }
   adoptedSeq = seq;
+  connection.ok();
   jobsGuard.apply(d);
   // Cached only after the jobs render returned: cached before, a
   // payload whose render throws would poison every later timezone
@@ -1767,7 +1972,7 @@ async function refresh() {
   // long after the modal-close cleanup released historyCache.
   dashboardCache = { jobs: d.jobs, disabled: d.disabled, removed: d.removed };
   removedGuard.apply(d.removed);
-  configGuard.apply(d.config);
+  configGuard.apply({config: d.config, durations: d.configDurations || []});
   // history is null when not requested (or the job vanished) and an
   // array — possibly empty, meaning "render the empty state" — when the
   // job exists. Adopt through the history sequence domain so a stale

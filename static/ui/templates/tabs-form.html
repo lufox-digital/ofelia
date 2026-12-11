@@ -10,8 +10,9 @@
         <div class="form-grid">
           <div class="form-field">
             <label for="jobName">Name</label>
-            <input id="jobName" required placeholder="my-backup-job">
-            <p class="hint">Unique identifier. Use lowercase with hyphens.</p>
+            <input id="jobName" required placeholder="my-backup-job" aria-describedby="jobNameHint">
+            <p class="field-error" id="jobNameError" hidden></p>
+            <p class="hint" id="jobNameHint">Unique identifier, for example <code>my-backup-job</code>. It cannot be changed later.</p>
           </div>
           <div class="form-field">
             <label for="jobType">Type</label>
@@ -33,8 +34,9 @@
         <div class="form-grid">
           <div class="form-field">
             <label for="jobSchedule">Schedule</label>
-            <input id="jobSchedule" required placeholder="@every 5m" class="mono">
-            <p class="hint">Cron expression or shorthand: <code>@every 30s</code>, <code>@hourly</code>, <code>0 */2 * * *</code></p>
+            <input id="jobSchedule" required placeholder="@every 5m" class="mono" aria-describedby="jobScheduleHint">
+            <p class="field-error" id="jobScheduleError" hidden></p>
+            <p class="hint" id="jobScheduleHint">Cron expression or shorthand: <code>@every 30s</code>, <code>@hourly</code>, <code>0 */2 * * *</code></p>
           </div>
           <div class="form-field">
             <label for="jobCommand">Command</label>

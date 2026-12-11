@@ -18,7 +18,9 @@ Two general rules:
 ## Authentication
 
 Authentication is optional and disabled unless the daemon is configured with web auth.
-When disabled, the auth endpoints below are not registered and every other endpoint is open.
+When disabled, the auth endpoints below are not registered, except `GET /api/auth/status`,
+which then answers `{"authEnabled": false, "authenticated": true}`; every other endpoint
+is open.
 
 When enabled, all `/api/` routes except `/api/login`, `/api/auth/status` and
 `/api/csrf-token` require authentication via either:
@@ -315,6 +317,12 @@ A response carrying history also carries `historyFingerprint`. Pass it back as
 matches, instead of re-sending every run's full output on each tick. Clients
 that do not send the parameter always receive the history.
 
+`configDurations` lists the dotted paths in `config` whose value is a Go
+duration, which JSON encodes as a number of nanoseconds (for example
+`"Global.MaxRuntime"` for `86400000000000`, 24 hours). The web UI uses it to
+show those values as `24h0m0s`. It is omitted when the configuration has no
+durations.
+
 The endpoint is additive and exists for clients that would otherwise issue four
 or five requests per tick (the bundled web UI polls it every five seconds); the
 per-resource endpoints above are unchanged. It is authenticated like every other
@@ -347,6 +355,13 @@ Errors are plain-text messages with the appropriate status code:
 `400` invalid body or validation failure, `401` unauthenticated (auth enabled),
 `403` config-owned job on update or delete, `404` unknown job, `405` wrong
 method, `500` internal failure. Login attempts are rate limited per client IP.
+
+A `400` from `POST /api/jobs/create` or `POST /api/jobs/update` that is about
+one field of the request carries an `X-Error-Field` header naming it, `name`
+or `schedule`, and a message about that field, for example
+`invalid schedule: expected 5 to 7 fields, found 2: [every tuesday]` or
+`a job with this name already exists`. An unparsable schedule answers `400` on
+update as well.
 
 Every response is compressed when the client advertises a codec the server
 supports: zstd is preferred, gzip is the fallback, and a client advertising

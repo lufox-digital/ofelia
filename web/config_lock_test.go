@@ -46,4 +46,13 @@ func TestConfigReadsHoldTheConfigLock(t *testing.T) {
 	if cfg.locks != 2 || cfg.unlocks != 2 || cfg.held {
 		t.Fatalf("stripJobs: locks=%d unlocks=%d held=%v, want one more lock released", cfg.locks, cfg.unlocks, cfg.held)
 	}
+
+	// The dashboard's config and its duration paths come from one read, so
+	// a reload between them cannot make them disagree.
+	if stripped, _ := configView(cfg); stripped == nil {
+		t.Fatal("configView returned no config")
+	}
+	if cfg.locks != 3 || cfg.unlocks != 3 || cfg.held {
+		t.Fatalf("configView: locks=%d unlocks=%d held=%v, want one more lock released", cfg.locks, cfg.unlocks, cfg.held)
+	}
 }

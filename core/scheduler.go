@@ -956,12 +956,23 @@ func (s *Scheduler) recordUnschedulable(name string, reason error) {
 // replacement before it removes the job: the job then keeps running, and the
 // health check reports the refused replacement.
 func (s *Scheduler) Precheck(name, schedule string) error {
+	err := s.ValidateSchedule(schedule)
+	if err != nil {
+		s.recordUnschedulable(name, errors.Unwrap(err))
+	}
+	return err
+}
+
+// ValidateSchedule returns the error Precheck would return for schedule, or
+// nil, and records nothing. It is for a caller that only answers whether a
+// schedule is valid, such as a rejected API request: a refusal recorded and
+// then discarded could be seen by a health check in between.
+func (s *Scheduler) ValidateSchedule(schedule string) error {
 	err := ErrEmptySchedule
 	if schedule != "" {
 		err = s.cron.ValidateSpec(schedule)
 	}
 	if err != nil {
-		s.recordUnschedulable(name, err)
 		return fmt.Errorf("check job: %w", err)
 	}
 	return nil
