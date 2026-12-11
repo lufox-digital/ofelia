@@ -633,27 +633,29 @@ function updateStats(active, disabled) {
     }
   });
   if (nextJobs.length > 0) {
-    // Tooltip carries the full list for the pointer — the label
-    // ellipsizes long names and hides everything behind the +N. The card
-    // cannot take focus, so the rest of the list is also in its text,
-    // visually hidden, and the "+N" is left out of what is read.
-    setStat('statNext', formatTimeOnly(nextAtStr), '', false, nextJobs.join('\n'));
-    // The job name keeps its case (names are case-sensitive); only the
+    // Every job sharing the next run is named on the card, in full: the
+    // card cannot take focus, so a tooltip would reach the pointer only.
+    // The list wraps and the card grows; the text is read once as it is
+    // shown.
+    setStat('statNext', formatTimeOnly(nextAtStr), '', false);
+    // Job names keep their case (names are case-sensitive); only the
     // "Next" label is set in capitals.
     const lbl = document.querySelector('#statNext .stat-label');
-    const job = document.createElement('span');
-    job.className = 'stat-job';
-    job.textContent = nextJobs[0];
-    lbl.replaceChildren('Next · ', job);
-    if (nextJobs.length > 1) {
-      const more = document.createElement('span');
-      more.setAttribute('aria-hidden', 'true');
-      more.textContent = ` +${nextJobs.length - 1}`;
-      const rest = document.createElement('span');
-      rest.className = 'visually-hidden';
-      rest.textContent = ', ' + nextJobs.slice(1).join(', ');
-      lbl.append(more, rest);
-    }
+    // Each name with its comma wraps as one unit, so a line breaks
+    // between names, not at a hyphen inside one.
+    // Sorted by name: the daemon's job order changes from start to start.
+    nextJobs.sort((a, b) => a.localeCompare(b));
+    lbl.replaceChildren('Next · ');
+    nextJobs.forEach((name, i) => {
+      const item = document.createElement('span');
+      item.className = 'stat-job-item';
+      const job = document.createElement('span');
+      job.className = 'stat-job';
+      job.textContent = name;
+      item.append(job);
+      if (i < nextJobs.length - 1) item.append(',');
+      lbl.append(item, i < nextJobs.length - 1 ? ' ' : '');
+    });
   } else {
     setStat('statNext', '–', 'Next run', false);
   }

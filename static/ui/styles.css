@@ -468,8 +468,8 @@ table#history.striped tbody tr:not(.output-row):hover td { background-color: var
 #custom-tooltip { z-index: var(--z-tooltip); max-width: 18rem;
   padding: .15rem .5rem; color: var(--pico-color);
   font-size: var(--fs-2xs); line-height: 1.35;
-  /* pre-line: multi-line tooltips (the Next stat card joins job names
-     with \n) keep their line breaks instead of collapsing to one line. */
+  /* pre-line: a tooltip text with line breaks keeps them instead of
+     collapsing to one line. */
   white-space: pre-line;
   transition: opacity .1s; }
 
@@ -564,10 +564,15 @@ table#history.striped tbody tr:nth-child(4n+4) td { background-color: var(--row-
    labels and the duration cell's last/avg/max prefixes. (Form section
    titles use the same uppercase treatment, declared in their own rule.) */
 /* A job name inside a stat label keeps its case: names are
-   case-sensitive identifiers. That holds for the hidden ones too, since
-   Chrome reads them with the label's text-transform applied. */
-.stat-card .stat-label .stat-job,
-.stat-card .stat-label .visually-hidden { text-transform: none; letter-spacing: normal; }
+   case-sensitive identifiers, and Chrome reads them with the label's
+   text-transform applied. */
+.stat-card .stat-label .stat-job { text-transform: none; letter-spacing: normal; }
+/* The Next card names every job sharing the next run: the label wraps
+   and the card grows instead of cutting names off. Each name with its
+   comma is one box no wider than the card, so a line breaks between
+   names, and only a name wider than the card breaks inside. */
+#statNext .stat-label { white-space: normal; overflow: visible; text-overflow: clip; }
+#statNext .stat-job-item { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .stat-card .stat-label,
 .dur-cell .dur-line small { font-size: var(--fs-2xs); text-transform: uppercase;
   letter-spacing: .04em; color: var(--pico-muted-color); }

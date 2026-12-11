@@ -1,0 +1,1 @@
+- Web UI: the Next stat card names every job that shares the next run in full, wrapping onto more lines as needed, instead of one name, a "+N" and a hover tooltip.
