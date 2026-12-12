@@ -93,7 +93,7 @@ Deliberately *not* covered by e2e (owned by integration or unit tests):
 
 | Helper | Purpose |
 |--------|---------|
-| `buildBinary(t)` | `go build -race` once per test process, cached. |
+| `buildBinary(t)` | `go build -race` once per test process, cached; `TestMain` removes the temp directory when the process ends. |
 | `startDaemon(t, configPath)` | Spawn `ofelia daemon --config=...`, wait for boot banner. |
 | `daemonProcess.waitForLog` | Poll captured stdout for a substring with timeout. |
 | `daemonProcess.shutdown` | SIGTERM + wait, SIGKILL on timeout. |

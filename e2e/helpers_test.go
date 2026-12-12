@@ -34,7 +34,20 @@ var (
 	buildBinaryOnce sync.Once
 	cachedBinPath   string
 	cachedBuildErr  error //nolint:errname // captured build error, not a sentinel
+	// cachedBinDir is the temp directory holding the binary; TestMain removes
+	// it when the test process ends.
+	cachedBinDir string
 )
+
+// TestMain removes the directory buildBinary built the binary into. Without
+// it every e2e run left a 37 MB directory in the temp dir.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cachedBinDir != "" {
+		_ = os.RemoveAll(cachedBinDir)
+	}
+	os.Exit(code)
+}
 
 // buildBinary compiles the ofelia binary with race detection enabled into a
 // temp directory and returns its absolute path. The binary is shared by all
@@ -61,6 +74,7 @@ func buildBinary(t *testing.T) string {
 			return
 		}
 		binPath := filepath.Join(tmpDir, "ofelia")
+		cachedBinDir = tmpDir
 
 		// Use -race so the real binary surfaces data races during e2e runs.
 		// Timeout: go build usually completes in <30s on CI.
