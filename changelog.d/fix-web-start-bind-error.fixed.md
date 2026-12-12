@@ -1,0 +1,1 @@
+- Daemon: a web address that is already taken now stops startup with `web server startup failed: listen on <address>: … address already in use` and exit status 1. Before, the daemon reported the web UI ready and itself running, because its readiness check reached whatever else listened on that address, and ran without a web UI of its own.
