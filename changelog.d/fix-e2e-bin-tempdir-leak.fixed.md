@@ -1,0 +1,1 @@
+- The e2e tests removed none of the temp directories they build the `ofelia` binary into, about 37 MB per run; one machine had collected 9.6 GB. The directory is now removed when the test process ends, also after a failed build.
