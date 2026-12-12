@@ -291,6 +291,25 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 		t.Errorf("cleared form after the update: name|command = %q, want it left empty", got)
 	}
 
+	// Reopened, cleared, and the job's name typed into the new form: that
+	// form was never filled from the job list either.
+	err = chromedp.Do(ctx,
+		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)), // the last toast has faded
+	)
+	if err != nil {
+		t.Fatalf("wait for the toast to fade: %v", err)
+	}
+	updateAndReopen("echo six")
+	if _, err = chromedp.Run(ctx, chromedp.Click(chromedp.CSS(`#formClearBtn`))); err != nil {
+		t.Fatalf("clear the form: %v", err)
+	}
+	setField("jobName", job)
+	release()
+	got = waitFor("read the feedback", toastText, want)
+	if got != want {
+		t.Errorf("toast after an update whose reopened form was cleared and given the job's name = %q, want %q", got, want)
+	}
+
 	// Not reopened: typing on in the submitted form gets no such warning,
 	// since the form never held the job list's values.
 	err = chromedp.Do(ctx,

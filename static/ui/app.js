@@ -2001,6 +2001,8 @@ function resetForm() {
   nameEl.readOnly = false;
   delete nameEl.dataset.customTooltip;
   editing = null;
+  // A later Edit records a fresh reopen; this form no longer is one.
+  reopened = null;
   clearFieldErrors();
   updateFormChrome();
   updateTypeFields();
