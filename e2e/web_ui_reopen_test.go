@@ -98,6 +98,7 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	updateAndReopen := func(cmd string) {
 		t.Helper()
 		err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(`#btn-jobs`)),
 			chromedp.Click(chromedp.CSS(editBtn)),
 			chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
 		)
@@ -190,11 +191,43 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 		t.Errorf("the user's form was overwritten: %q", got)
 	}
 
+	// Doing what the notice says takes it away: the form now shows the
+	// saved values.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+		chromedp.Click(chromedp.CSS(editBtn)),
+		chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
+	)
+	if err != nil {
+		t.Fatalf("open the job again: %v", err)
+	}
+	got = read("read the form and the notice", `[`+command+`, document.querySelector('#notice.visible')?.textContent ?? ''].join('|')`)
+	if got != "echo three|" {
+		t.Errorf("job opened again after the notice: command|notice = %q, want the saved command and no notice", got)
+	}
+
+	// Reopened, then cleared: the form creates a new job, so the update
+	// has nothing to say about it.
+	updateAndReopen("echo five")
+	if _, err = chromedp.Run(ctx, chromedp.Click(chromedp.CSS(`#formClearBtn`))); err != nil {
+		t.Fatalf("clear the form: %v", err)
+	}
+	release()
+	want = `Job "` + job + `" updated.`
+	// The toast's text ends with its (hidden) Dismiss button.
+	toastText := `(document.querySelector('#notice.visible')?.textContent ?? '').replace(/Dismiss$/, '')`
+	got = waitFor("read the feedback", toastText, want)
+	if got != want {
+		t.Errorf("toast after an update whose reopened form was cleared = %q, want %q", got, want)
+	}
+	if got = read("read the form", `[document.getElementById('jobName').value, `+command+`].join('|')`); got != "|" {
+		t.Errorf("cleared form after the update: name|command = %q, want it left empty", got)
+	}
+
 	// Not reopened: typing on in the submitted form gets no such warning,
 	// since the form never held the job list's values.
 	err = chromedp.Do(ctx,
-		chromedp.Click(chromedp.CSS(`#notice .notice-close`)),
-		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)),
+		chromedp.WaitNotPresent(chromedp.CSS(`#notice.visible`)), // the last toast has faded
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
 		chromedp.Click(chromedp.CSS(editBtn)),
 		chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
@@ -211,9 +244,7 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	}
 	setField("jobSchedule", "@weekly")
 	release()
-	want = `Job "` + job + `" updated.`
-	// The toast's text ends with its (hidden) Dismiss button.
-	got = waitFor("read the feedback", `(document.querySelector('#notice.visible')?.textContent ?? '').replace(/Dismiss$/, '')`, want)
+	got = waitFor("read the feedback", toastText, want)
 	if got != want {
 		t.Errorf("toast after an update whose form was changed but not reopened = %q, want %q", got, want)
 	}

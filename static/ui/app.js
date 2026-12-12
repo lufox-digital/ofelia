@@ -1420,7 +1420,9 @@ const toast = (() => {
     show,
     info: (m) => show(m, {kind: 'info'}),
     success: (m) => show(m, {kind: 'success'}),
-    error: (m) => show(m, {kind: 'error'})
+    error: (m) => show(m, {kind: 'error'}),
+    // Takes the toast away if it still shows this message, and only then.
+    dismiss: (m) => { if (el?.classList.contains('visible') && text.textContent === m) hide(); }
   };
 })();
 
@@ -1837,7 +1839,8 @@ async function saveJob() {
       } else {
         // Typed since: the input stays, and the user is told what the
         // rest of the form holds.
-        toast.error(`Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`);
+        staleNotice = `Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`;
+        toast.error(staleNotice);
         void refresh();
         return;
       }
@@ -1901,6 +1904,9 @@ document.getElementById('jobExec')?.addEventListener('change', (e) => {
 // was filled from the job list during the save, and whether it has been
 // changed since.
 let reopened = null;
+// The notice that the form holds values from before an update: wrong once
+// the form is filled again, so the next Edit takes it away.
+let staleNotice = null;
 /* Sets the fields a save sends, as they were sent; the name and the
    editing state stay. Setting them fires no input event, so the form
    state does not change. */
@@ -1920,6 +1926,7 @@ function fillForm({type, schedule, command, image, container, file, service, exe
 function editJob(name) {
   const j = jobByName(name);
   if (!j) return;
+  if (staleNotice) { toast.dismiss(staleNotice); staleNotice = null; }
   clearFieldErrors();
   const nameEl = document.getElementById('jobName');
   nameEl.value = j.name;
