@@ -1823,9 +1823,9 @@ async function saveJob() {
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   // Until a dashboard request sent after this point is adopted, the job
-  // list still holds the values from before the save; Edit takes them
+  // list still holds the values from before the update; Edit takes them
   // from here instead.
-  lastSaved = {name, fields: {type, schedule, command, image, container, file, service, exec, user}, seq: refreshSeq};
+  if (done === 'updated') rememberUpdate(name, {type, schedule, command, image, container, file, service, exec, user});
   toast.success(`Job "${name}" ${done}.`);
   // The user changed the form or opened another job meanwhile: the form
   // and the tab are theirs now, so only the job list is refreshed. A form
@@ -1899,9 +1899,12 @@ let staleNotice = null;
 function dropStaleNotice() {
   if (staleNotice) { toast.dismiss(staleNotice); staleNotice = null; }
 }
-// The values of the last successful save, and the last dashboard request
-// sent before it succeeded (see saveJob).
-let lastSaved = null;
+// Per job, the values of its last successful update and the last dashboard
+// request sent before that update succeeded (see saveJob).
+const savedUpdates = new Map();
+function rememberUpdate(name, fields) {
+  savedUpdates.set(name, {fields, seq: refreshSeq});
+}
 /* The user opened this job again while its update was in flight: Edit
    filled the form from the job list, which still held the values from
    before the update, and a submit of them would undo it (#1015). Called
@@ -1910,7 +1913,7 @@ function settleReopenedForm(name, done, state) {
   if (done !== 'updated' || editing !== name || reopened?.name !== name || reopened.state <= state) return;
   if (reopened.state === formState) {
     // Nothing typed since: the form shows what was saved.
-    fillForm(lastSaved.fields);
+    fillForm(savedUpdates.get(name).fields);
     return;
   }
   // Typed since: the input stays, and the user is told what the rest of
@@ -1966,8 +1969,10 @@ function editJob(name) {
   }
   document.getElementById('jobUser').value = user;
   setExecSwitch(j.config.Exec || false);
-  // Saved, and the job list is not yet from after the save.
-  if (lastSaved?.name === name && adoptedSeq <= lastSaved.seq) fillForm(lastSaved.fields);
+  // Updated, and the job list is not yet from after the update.
+  const saved = savedUpdates.get(name);
+  if (saved && adoptedSeq <= saved.seq) fillForm(saved.fields);
+  else savedUpdates.delete(name);
   editing = name;
   reopened = {name, state: formState};
   updateFormChrome();

@@ -143,6 +143,21 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create the job: %v", err)
 	}
+	// A second job, updated while the first one's update is not yet in the
+	// job list.
+	const second = job + "-second"
+	secondEdit := fmt.Sprintf(`#jobs tbody button[data-action="edit"][data-job=%q]`, second)
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), second),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo second"),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.WaitVisible(chromedp.CSS(secondEdit)),
+	)
+	if err != nil {
+		t.Fatalf("create the second job: %v", err)
+	}
 
 	// Reopened and left alone: the form follows the update.
 	updateAndReopen("echo two")
@@ -210,6 +225,35 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	got = read("read the form and the notice", `[`+command+`, document.querySelector('#notice.visible')?.textContent ?? ''].join('|')`)
 	if got != "echo three|" {
 		t.Errorf("job opened again after the notice, job list stale: command|notice = %q, want the saved command and no notice", got)
+	}
+	// Saves of other jobs meanwhile (an update and a create) do not take
+	// the first job's saved values away.
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+		chromedp.Click(chromedp.CSS(secondEdit)),
+		chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
+	)
+	if err != nil {
+		t.Fatalf("open the second job: %v", err)
+	}
+	setField("jobCommand", "echo second again")
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.WaitVisible(chromedp.CSS(`#btn-jobs[aria-selected="true"]`)),
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), job+"-third"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo third"),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.WaitVisible(chromedp.CSS(`#btn-jobs[aria-selected="true"]`)),
+		chromedp.Click(chromedp.CSS(editBtn)),
+		chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
+	)
+	if err != nil {
+		t.Fatalf("update and create other jobs, then open the job: %v", err)
+	}
+	if got = read("read the form", command); got != "echo three" {
+		t.Errorf("job opened after saves of other jobs, job list stale: command = %q, want the saved %q", got, "echo three")
 	}
 	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__failDash = false`)); err != nil {
 		t.Fatalf("answer the dashboard again: %v", err)
