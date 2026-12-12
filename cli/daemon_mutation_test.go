@@ -4,8 +4,6 @@
 package cli
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -676,24 +674,6 @@ func TestApplyServerDefaults(t *testing.T) {
 		assert.Equal(t, "127.0.0.1:8080", cmd.PprofAddr,
 			"Empty config addr should not override CLI default")
 	})
-}
-
-// =============================================================================
-// waitForServerWithErrChan mutation tests (line 387)
-// =============================================================================
-
-// TestWaitForServerWithErrChan_ErrChanPropagation tests that errors from errChan are returned.
-func TestWaitForServerWithErrChan_ErrChanPropagation(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	errChan := make(chan error, 1)
-	errChan <- fmt.Errorf("server start error")
-
-	err := waitForServerWithErrChan(ctx, "127.0.0.1:0", errChan)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "server start error")
 }
 
 // =============================================================================

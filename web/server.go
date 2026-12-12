@@ -57,6 +57,8 @@ type Server struct {
 	// it was paused, so the configuration can register a job of its own
 	// under that name.
 	nameReleased func(name string, disabled bool)
+	// ln is the listener Listen bound; Start serves on it.
+	ln net.Listener
 }
 
 // JobBuilder turns the definition of a job created or updated through the
@@ -399,12 +401,15 @@ func (s *Server) newMux(hc *HealthChecker, ui http.Handler) *http.ServeMux {
 	return mux
 }
 
-// Start binds addr and serves on it in a background goroutine. A failure to
-// bind (the address is taken or invalid) is returned here, so a caller never
-// takes a server that is not listening, or another process on the same
-// address, for this one. An error from serving after the bind, other than the
-// one Shutdown causes, is logged. Stop with Shutdown.
-func (s *Server) Start() error {
+// Listen binds addr without serving on it yet, so a caller can find out
+// that the address is taken or invalid before it starts anything else; the
+// kernel queues connections until Start serves them. Calling it again after
+// a successful bind does nothing. Shutdown releases a listener that was
+// never served.
+func (s *Server) Listen() error {
+	if s.ln != nil {
+		return nil
+	}
 	addr := s.srv.Addr
 	if addr == "" {
 		addr = ":http" // what ListenAndServe would use
@@ -413,9 +418,23 @@ func (s *Server) Start() error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
+	s.ln = ln
+	return nil
+}
+
+// Start binds addr unless Listen already did and serves on it in a background
+// goroutine. A failure to bind (the address is taken or invalid) is returned
+// here, so a caller never takes a server that is not listening, or another
+// process on the same address, for this one. An error from serving after the
+// bind, other than the one Shutdown causes, is logged. Stop with Shutdown.
+func (s *Server) Start() error {
+	if err := s.Listen(); err != nil {
+		return err
+	}
+	ln := s.ln
 	go func() {
 		if err := s.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-			s.scheduler.Logger.Error("web server stopped serving", "addr", addr, "error", err)
+			s.scheduler.Logger.Error("web server stopped serving", "addr", ln.Addr().String(), "error", err)
 		}
 	}()
 	return nil
@@ -437,6 +456,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if err := s.srv.Shutdown(ctx); err != nil {
 		return fmt.Errorf("shutdown http server: %w", err)
+	}
+	// A listener that Listen bound and Start never served is not known to
+	// the http.Server; one that was served is closed already.
+	if s.ln != nil {
+		_ = s.ln.Close()
 	}
 	return nil
 }

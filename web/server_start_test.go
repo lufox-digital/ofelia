@@ -81,3 +81,89 @@ func TestStartServesOnFreeAddress(t *testing.T) {
 		t.Errorf("GET /api/auth/status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 }
+
+// Listen reports a taken address without serving, so the daemon can find out
+// before it starts the scheduler (#1024).
+func TestListenReturnsErrorWhenAddressTaken(t *testing.T) {
+	t.Parallel()
+
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy a port: %v", err)
+	}
+	defer taken.Close()
+	addr := taken.Addr().String()
+
+	srv := withJobBuilder(webpkg.NewServer(addr, core.NewScheduler(stubDiscardLogger()), nil, nil))
+	if err := srv.Listen(); err == nil || !strings.Contains(err.Error(), addr) {
+		t.Fatalf("Listen on taken address %s = %v, want an error naming it", addr, err)
+	}
+}
+
+// After Listen the address is held: nothing else can bind it, and Start
+// serves on that listener instead of binding again.
+func TestListenHoldsAddressUntilStartServes(t *testing.T) {
+	t.Parallel()
+
+	srv, addr := listenOnFreeAddress(t)
+	if other, err := net.Listen("tcp", addr); err == nil {
+		_ = other.Close()
+		t.Fatalf("%s could be bound again after Listen", addr)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start after Listen: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+
+	resp, err := http.Get("http://" + addr + "/api/auth/status")
+	if err != nil {
+		t.Fatalf("request after Start: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET /api/auth/status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+}
+
+// Shutdown releases an address that Listen bound and Start never served, so
+// a daemon whose startup fails after the bind does not keep the port.
+func TestShutdownReleasesUnservedListener(t *testing.T) {
+	t.Parallel()
+
+	srv, addr := listenOnFreeAddress(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("%s still held after Shutdown: %v", addr, err)
+	}
+	_ = ln.Close()
+}
+
+// listenOnFreeAddress returns a Server that has bound a free loopback
+// address with Listen. The port may be taken between reserving and binding
+// it, so a few attempts are allowed.
+func listenOnFreeAddress(t *testing.T) (*webpkg.Server, string) {
+	t.Helper()
+	for range 5 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("reserve a port: %v", err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		s := withJobBuilder(webpkg.NewServer(addr, core.NewScheduler(stubDiscardLogger()), nil, nil))
+		if err := s.Listen(); err == nil {
+			return s, addr
+		}
+	}
+	t.Fatal("Listen failed on five free ports")
+	return nil, ""
+}

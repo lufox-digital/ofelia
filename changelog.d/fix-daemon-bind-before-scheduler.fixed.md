@@ -1,0 +1,1 @@
+- Daemon: the web UI and pprof addresses are bound before the scheduler starts, so a taken or invalid address stops startup before any job has run. Before, a job with `run-on-startup` was started and then cut off when startup failed on the bind ([#1024](https://github.com/lufox-digital/ofelia/issues/1024)).
