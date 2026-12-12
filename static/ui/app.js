@@ -1827,6 +1827,21 @@ async function saveJob() {
   // submit would be refused as a duplicate.
   if (state !== formState) {
     if (!editing && document.getElementById('jobName').value === name) editAsSaved(name);
+    // The user opened this job again while its update was in flight: Edit
+    // filled the form from the job list, which still held the values from
+    // before the update, and a submit of them would undo it (#1015).
+    if (done === 'updated' && editing === name && reopened?.name === name && reopened.state > state) {
+      if (reopened.state === formState) {
+        // Nothing typed since: the form shows what was saved.
+        fillForm({type, schedule, command, image, container, file, service, exec, user});
+      } else {
+        // Typed since: the input stays, and the user is told what the
+        // rest of the form holds.
+        toast.error(`Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`);
+        void refresh();
+        return;
+      }
+    }
     void refresh();
     return;
   }
@@ -1881,6 +1896,27 @@ document.getElementById('jobExec')?.addEventListener('change', (e) => {
   e.target.setAttribute('aria-checked', String(e.target.checked));
 });
 
+// The job Edit last filled the form with, and the form state right after:
+// a save of that job still in flight finds out from it whether the form
+// was filled from the job list during the save, and whether it has been
+// changed since.
+let reopened = null;
+/* Sets the fields a save sends, as they were sent; the name and the
+   editing state stay. Setting them fires no input event, so the form
+   state does not change. */
+function fillForm({type, schedule, command, image, container, file, service, exec, user}) {
+  document.getElementById('jobType').value = type;
+  document.getElementById('jobSchedule').value = schedule;
+  document.getElementById('jobCommand').value = command;
+  document.getElementById('jobImage').value = image;
+  document.getElementById('jobContainer').value = container;
+  document.getElementById('jobFile').value = file;
+  document.getElementById('jobService').value = service;
+  document.getElementById('jobUser').value = user;
+  setExecSwitch(exec);
+  updateTypeFields();
+}
+
 function editJob(name) {
   const j = jobByName(name);
   if (!j) return;
@@ -1913,6 +1949,7 @@ function editJob(name) {
   document.getElementById('jobUser').value = user;
   setExecSwitch(j.config.Exec || false);
   editing = name;
+  reopened = {name, state: formState};
   updateFormChrome();
   updateTypeFields();
   switchTab('form');
