@@ -1420,7 +1420,9 @@ const toast = (() => {
     show,
     info: (m) => show(m, {kind: 'info'}),
     success: (m) => show(m, {kind: 'success'}),
-    error: (m) => show(m, {kind: 'error'})
+    error: (m) => show(m, {kind: 'error'}),
+    // Takes the toast away if it still shows this message, and only then.
+    dismiss: (m) => { if (el?.classList.contains('visible') && text.textContent === m) hide(); }
   };
 })();
 
@@ -1820,6 +1822,10 @@ async function saveJob() {
       return true;
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
+  // Until a dashboard request sent after this point is adopted, the job
+  // list still holds the values from before the update; Edit takes them
+  // from here instead.
+  if (done === 'updated') rememberUpdate(name, {type, schedule, command, image, container, file, service, exec, user});
   toast.success(`Job "${name}" ${done}.`);
   // The user changed the form or opened another job meanwhile: the form
   // and the tab are theirs now, so only the job list is refreshed. A form
@@ -1827,6 +1833,7 @@ async function saveJob() {
   // submit would be refused as a duplicate.
   if (state !== formState) {
     if (!editing && document.getElementById('jobName').value === name) editAsSaved(name);
+    settleReopenedForm(name, done, state);
     void refresh();
     return;
   }
@@ -1881,9 +1888,59 @@ document.getElementById('jobExec')?.addEventListener('change', (e) => {
   e.target.setAttribute('aria-checked', String(e.target.checked));
 });
 
+// The job Edit last filled the form with, and the form state right after:
+// a save of that job still in flight finds out from it whether the form
+// was filled from the job list during the save, and whether it has been
+// changed since.
+let reopened = null;
+// The notice that the form holds values from before an update: wrong once
+// the form is filled again or cleared, so Edit and Clear take it away.
+let staleNotice = null;
+function dropStaleNotice() {
+  if (staleNotice) { toast.dismiss(staleNotice); staleNotice = null; }
+}
+// Per job, the values of its last successful update and the last dashboard
+// request sent before that update succeeded (see saveJob).
+const savedUpdates = new Map();
+function rememberUpdate(name, fields) {
+  savedUpdates.set(name, {fields, seq: refreshSeq});
+}
+/* The user opened this job again while its update was in flight: Edit
+   filled the form from the job list, which still held the values from
+   before the update, and a submit of them would undo it (#1015). Called
+   for a save whose form has changed since its submit. */
+function settleReopenedForm(name, done, state) {
+  if (done !== 'updated' || editing !== name || reopened?.name !== name || reopened.state <= state) return;
+  if (reopened.state === formState) {
+    // Nothing typed since: the form shows what was saved.
+    fillForm(savedUpdates.get(name).fields);
+    return;
+  }
+  // Typed since: the input stays, and the user is told what the rest of
+  // the form holds.
+  staleNotice = `Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`;
+  toast.error(staleNotice);
+}
+/* Sets the fields a save sends, as they were sent; the name and the
+   editing state stay. Setting them fires no input event, so the form
+   state does not change. */
+function fillForm({type, schedule, command, image, container, file, service, exec, user}) {
+  document.getElementById('jobType').value = type;
+  document.getElementById('jobSchedule').value = schedule;
+  document.getElementById('jobCommand').value = command;
+  document.getElementById('jobImage').value = image;
+  document.getElementById('jobContainer').value = container;
+  document.getElementById('jobFile').value = file;
+  document.getElementById('jobService').value = service;
+  document.getElementById('jobUser').value = user;
+  setExecSwitch(exec);
+  updateTypeFields();
+}
+
 function editJob(name) {
   const j = jobByName(name);
   if (!j) return;
+  dropStaleNotice();
   clearFieldErrors();
   const nameEl = document.getElementById('jobName');
   nameEl.value = j.name;
@@ -1912,7 +1969,12 @@ function editJob(name) {
   }
   document.getElementById('jobUser').value = user;
   setExecSwitch(j.config.Exec || false);
+  // Updated, and the job list is not yet from after the update.
+  const saved = savedUpdates.get(name);
+  if (saved && adoptedSeq <= saved.seq) fillForm(saved.fields);
+  else savedUpdates.delete(name);
   editing = name;
+  reopened = {name, state: formState};
   updateFormChrome();
   updateTypeFields();
   switchTab('form');
@@ -1931,6 +1993,7 @@ function editAsSaved(name) {
   updateFormChrome();
 }
 function resetForm() {
+  dropStaleNotice();
   document.getElementById('jobForm').reset();
   // form.reset() restores .checked but not the ARIA mirror below.
   setExecSwitch(false);
@@ -1938,6 +2001,8 @@ function resetForm() {
   nameEl.readOnly = false;
   delete nameEl.dataset.customTooltip;
   editing = null;
+  // A later Edit records a fresh reopen; this form no longer is one.
+  reopened = null;
   clearFieldErrors();
   updateFormChrome();
   updateTypeFields();
