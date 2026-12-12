@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,21 +226,41 @@ func selectorForKey(key, fallbackToggleSelector string) string {
 	return fmt.Sprintf(`document.querySelector('#history tbody tr.output-row[data-key="%s"]')`, key)
 }
 
+// reservedAddrs holds every address reserveLoopbackAddr has handed out in
+// this test process.
+var (
+	reservedAddrsMu sync.Mutex
+	reservedAddrs   = map[string]bool{}
+)
+
 // reserveLoopbackAddr asks the kernel for a free loopback port and returns it
-// as host:port. The listener is closed before returning, so there is a small
-// race window — acceptable here, and far better than a hardcoded port that
-// would make parallel e2e runs collide.
+// as host:port. The listener is closed before returning, and the daemon binds
+// the port only later (after the shared binary build), so the kernel may hand
+// the same port to another parallel test meanwhile. Two daemons would then
+// share one address: the second one's web server fails to bind without an
+// error (web.Server.Start discards it), and its test's browser reaches the
+// other test's daemon (#1021). An address is therefore handed out at most
+// once per process.
 func reserveLoopbackAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve loopback port: %v", err)
+	reservedAddrsMu.Lock()
+	defer reservedAddrsMu.Unlock()
+	for range 100 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("reserve loopback port: %v", err)
+		}
+		addr := ln.Addr().String()
+		if err := ln.Close(); err != nil {
+			t.Fatalf("close port reservation: %v", err)
+		}
+		if !reservedAddrs[addr] {
+			reservedAddrs[addr] = true
+			return addr
+		}
 	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("close port reservation: %v", err)
-	}
-	return addr
+	t.Fatal("reserve loopback port: the kernel kept returning ports already handed out")
+	return ""
 }
 
 // chromeExecutable returns the path to a usable Chrome/Chromium binary, or ""
