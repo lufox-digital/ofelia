@@ -88,6 +88,7 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	// answer has been handled once window.__jobReq.done is true.
 	const hold = `(() => { const f = (window.__fetch ??= window.fetch); window.__jobReq = {n: 0, done: false};
 		window.fetch = async (u, o) => {
+			if (window.__failDash && String(u).includes('/api/dashboard')) return new Response('', {status: 503});
 			if (!String(u).startsWith('/api/jobs/') || window.__jobReq.n++) return f(u, o);
 			try { await new Promise(r => { window.__release = r; }); return await f(u, o); }
 			finally { setTimeout(() => { window.__jobReq.done = true; }, 100); }
@@ -176,6 +177,11 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	// form holds values from before the update.
 	updateAndReopen("echo three")
 	setField("jobSchedule", "@daily")
+	// The job list stays from before the update: every dashboard request
+	// fails until the notice has been followed.
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__failDash = true`)); err != nil {
+		t.Fatalf("fail the dashboard: %v", err)
+	}
 	release()
 	want := `Job "` + job + `" updated. The form still shows its values from before this update`
 	got = waitFor("read the feedback",
@@ -191,8 +197,8 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 		t.Errorf("the user's form was overwritten: %q", got)
 	}
 
-	// Doing what the notice says takes it away: the form now shows the
-	// saved values.
+	// Doing what the notice says takes it away, and the form shows the
+	// saved values, also while the job list is still from before the update.
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
 		chromedp.Click(chromedp.CSS(editBtn)),
@@ -203,7 +209,24 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	}
 	got = read("read the form and the notice", `[`+command+`, document.querySelector('#notice.visible')?.textContent ?? ''].join('|')`)
 	if got != "echo three|" {
-		t.Errorf("job opened again after the notice: command|notice = %q, want the saved command and no notice", got)
+		t.Errorf("job opened again after the notice, job list stale: command|notice = %q, want the saved command and no notice", got)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__failDash = false`)); err != nil {
+		t.Fatalf("answer the dashboard again: %v", err)
+	}
+
+	// Clear takes the notice away too: the form it describes is gone.
+	updateAndReopen("echo three again")
+	setField("jobSchedule", "@daily")
+	release()
+	if got = waitFor("wait for the notice", `String(!!document.querySelector('#notice.visible.error'))`, "true"); got != "true" {
+		t.Fatal("no notice after an update whose reopened form was changed")
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Click(chromedp.CSS(`#formClearBtn`))); err != nil {
+		t.Fatalf("clear the form: %v", err)
+	}
+	if got = read("read the notice", `document.querySelector('#notice.visible')?.textContent ?? ''`); got != "" {
+		t.Errorf("notice after Clear = %q, want none", got)
 	}
 
 	// Reopened, then cleared: the form creates a new job, so the update
@@ -247,5 +270,27 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	got = waitFor("read the feedback", toastText, want)
 	if got != want {
 		t.Errorf("toast after an update whose form was changed but not reopened = %q, want %q", got, want)
+	}
+
+	// Once the job list is from after the update, Edit takes the job from
+	// it again: here another tab has changed the job since.
+	other := fmt.Sprintf(`apiPost('/api/jobs/update', {name: %q, type: 'local', schedule: '@hourly', command: 'echo other tab',
+		image: '', container: '', file: '', service: '', exec: false, user: ''})`, job)
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](other)); err != nil {
+		t.Fatalf("update the job from another tab: %v", err)
+	}
+	if got = waitFor("wait for the job list", `jobByName(`+fmt.Sprintf("%q", job)+`)?.command ?? ''`, "echo other tab"); got != "echo other tab" {
+		t.Fatalf("job list after the other tab's update: command = %q, want %q", got, "echo other tab")
+	}
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#btn-jobs`)),
+		chromedp.Click(chromedp.CSS(editBtn)),
+		chromedp.WaitVisible(chromedp.CSS(`#jobCommand`)),
+	)
+	if err != nil {
+		t.Fatalf("open the job: %v", err)
+	}
+	if got = read("read the form", command); got != "echo other tab" {
+		t.Errorf("job opened once the list is current: command = %q, want the list's %q", got, "echo other tab")
 	}
 }
