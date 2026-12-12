@@ -82,6 +82,31 @@ func TestResolveConfigFiles_GlobMatch(t *testing.T) {
 	assert.Less(t, files[0], files[1], "files should be sorted: %v", files)
 }
 
+// A glob that reaches a directory it cannot list must fail, not load the
+// files it could reach: the skipped file may be the one that turns web
+// auth on.
+func TestResolveConfigFiles_UnlistableDirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+
+	tmpDir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		dir := filepath.Join(tmpDir, name)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.ini"), []byte("[global]\n"), 0o600))
+	}
+	unlistable := filepath.Join(tmpDir, "b")
+	// Enterable, not listable: the file is there, the glob cannot see it.
+	require.NoError(t, os.Chmod(unlistable, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(unlistable, 0o700) })
+
+	_, err := resolveConfigFiles(filepath.Join(tmpDir, "*", "config.ini"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), unlistable)
+}
+
 func TestLatestChanged_NoChange(t *testing.T) {
 	t.Parallel()
 

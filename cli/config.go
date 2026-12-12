@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -231,17 +232,118 @@ func newScratchConfig(c *Config) *Config {
 }
 
 // resolveConfigFiles returns files matching the given pattern. If no file
-// matches, the pattern itself is treated as a literal path.
+// matches, the pattern itself is treated as a literal path. A directory the
+// pattern reaches but cannot list is an error, not a partial match: the
+// files it holds may be the ones that turn web auth on, so loading the rest
+// would start the web UI without a login. filepath.Glob drops that error,
+// which is why the pattern is walked here instead.
 func resolveConfigFiles(pattern string) ([]string, error) {
-	files, err := filepath.Glob(pattern)
-	if err != nil {
+	files, err := globConfigPattern(pattern)
+	if errors.Is(err, filepath.ErrBadPattern) {
 		//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
 		return nil, fmt.Errorf("invalid glob pattern %q: %w\n  → Check pattern syntax (wildcards: *, ?, [abc])\n  → Example valid patterns: '/etc/ofelia/*.ini', '/etc/ofelia/config-*.ini'\n  → Escape special characters if using literal brackets\n  → Verify directory path exists before the pattern", pattern, err)
+	}
+	if err != nil {
+		//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
+		return nil, fmt.Errorf("failed to resolve config pattern %q: %w\n  → Check the directories the pattern reaches are readable and enterable: ls -ld <directory>\n  → A config file in a directory that cannot be listed would be skipped silently", pattern, err)
 	}
 	if len(files) == 0 {
 		files = []string{pattern}
 	}
 	sort.Strings(files)
+	return files, nil
+}
+
+// globConfigPattern is filepath.Glob with the I/O errors kept: a directory
+// that cannot be listed fails the match instead of contributing nothing.
+// A path that simply is not there still matches nothing.
+func globConfigPattern(pattern string) ([]string, error) {
+	if !strings.ContainsAny(pattern, globMeta) {
+		return nil, nil
+	}
+
+	volume := filepath.VolumeName(pattern)
+	rest := pattern[len(volume):]
+	dir := "."
+	if filepath.IsAbs(pattern) {
+		dir = volume + string(filepath.Separator)
+		rest = strings.TrimPrefix(rest, string(filepath.Separator))
+	} else if volume != "" {
+		dir = volume
+	}
+
+	var segments []string
+	for _, segment := range strings.Split(rest, string(filepath.Separator)) {
+		if segment == "" || segment == "." {
+			continue
+		}
+		if strings.ContainsAny(segment, globMeta) {
+			if _, err := filepath.Match(segment, ""); err != nil {
+				return nil, err
+			}
+		}
+		segments = append(segments, segment)
+	}
+
+	var files []string
+	// afterMeta mirrors filepath.Glob: once a segment has matched by
+	// listing a directory, every later segment is matched that way too,
+	// even a literal one, so a directory that cannot be listed hides the
+	// files under it from the glob.
+	var walk func(dir string, segments []string, afterMeta bool) error
+	walk = func(dir string, segments []string, afterMeta bool) error {
+		if len(segments) == 0 {
+			files = append(files, dir)
+			return nil
+		}
+		segment, rest := segments[0], segments[1:]
+
+		if !afterMeta && !strings.ContainsAny(segment, globMeta) {
+			path := filepath.Join(dir, segment)
+			if len(rest) > 0 {
+				return walk(path, rest, false)
+			}
+			if _, err := os.Lstat(path); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return fmt.Errorf("cannot check %q: %w", path, err)
+			}
+			files = append(files, path)
+			return nil
+		}
+
+		info, err := os.Stat(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("cannot check directory %q: %w", dir, err)
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("cannot list directory %q: %w", dir, err)
+		}
+		for _, entry := range entries {
+			matched, err := filepath.Match(segment, entry.Name())
+			if err != nil {
+				return err
+			}
+			if matched {
+				if err := walk(filepath.Join(dir, entry.Name()), rest, true); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	if err := walk(dir, segments, false); err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 
