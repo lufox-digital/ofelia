@@ -4,13 +4,10 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/middlewares"
@@ -84,21 +81,6 @@ func TestRestoreJobHistory_NonexistentFolder(t *testing.T) {
 
 	// Verify no error-level messages (silent skip is expected behavior)
 	assert.Equal(t, 0, handler.ErrorCount(), "expected no errors for nonexistent save folder")
-}
-
-func TestWaitForServerWithErrChan_ErrChanError(t *testing.T) {
-	t.Parallel()
-
-	addr := getUnusedAddr(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	errChan := make(chan error, 1)
-	errChan <- errors.New("startup failed")
-
-	err := waitForServerWithErrChan(ctx, addr, errChan)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "server failed to start")
 }
 
 func TestApplyOptions_NilConfigNoOp(t *testing.T) {

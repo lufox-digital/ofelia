@@ -132,6 +132,10 @@ pprof-address = 127.0.0.1:8080
 The equivalent labels are `ofelia.enable-web`, `ofelia.web-address`,
 `ofelia.enable-pprof` and `ofelia.pprof-address`.
 
+The daemon binds both addresses before it starts the scheduler. If one of them
+is taken or invalid, it exits with status 1 before any job has run, a
+`run-on-startup` job included.
+
 The web UI exposes `/api/jobs` for active jobs, `/api/jobs/removed` for those
 that have been deregistered and `/api/jobs/{name}/history` with the execution
 history of a specific job, including stdout and stderr for each run.

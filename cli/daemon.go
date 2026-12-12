@@ -65,8 +65,10 @@ type DaemonCommand struct {
 	// pre-#593 behavior. See [persist] for format and semantics.
 	StateFile string `long:"state-file" env:"OFELIA_STATE_FILE" description:"Path to JSON state file for API-mutated jobs and disable flags (#593); empty disables persistence" default-mask:"-"` //nolint:revive,lll
 
-	scheduler       *core.Scheduler
-	pprofServer     *http.Server
+	scheduler   *core.Scheduler
+	pprofServer *http.Server
+	// pprofListener is the pprof address, bound before the scheduler starts.
+	pprofListener   net.Listener
 	webServer       *web.Server
 	dockerHandler   *DockerHandler
 	config          *Config
@@ -350,6 +352,18 @@ func (c *DaemonCommand) start() error {
 
 	c.logRuntimeCPU()
 
+	// Every address the daemon serves is bound before the scheduler starts,
+	// so a taken or invalid address stops startup before any job, a
+	// run-on-startup job included, has run (#1024). The servers serve once
+	// the scheduler runs; the kernel queues connections until then.
+	if err := c.bindPprofServer(); err != nil {
+		return err
+	}
+	if err := c.bindWebServer(); err != nil {
+		c.releaseListeners()
+		return err
+	}
+
 	// Start scheduler with progress feedback
 	c.Logger.Info("Starting scheduler...")
 
@@ -371,10 +385,8 @@ func (c *DaemonCommand) start() error {
 	// second, less precise voice.
 	c.Logger.Info("Scheduler started", "jobCount", registeredJobCount(c.scheduler))
 
-	if err := c.startPprofServer(); err != nil {
-		return err
-	}
-	if err := c.startWebServer(); err != nil {
+	c.servePprofServer()
+	if err := c.serveWebServer(); err != nil {
 		return err
 	}
 
@@ -383,48 +395,78 @@ func (c *DaemonCommand) start() error {
 	return nil
 }
 
-// startPprofServer starts the pprof HTTP server when enabled, or logs that it
-// is disabled. Returns an error when the server fails to become ready within 5 s.
-func (c *DaemonCommand) startPprofServer() error {
+// bindPprofServer binds the pprof address when pprof is enabled, or logs that
+// it is disabled. Returns an error when the address cannot be bound.
+func (c *DaemonCommand) bindPprofServer() error {
 	if !c.EnablePprof {
 		c.Logger.Info("pprof server disabled")
 		return nil
 	}
 	c.Logger.Info(fmt.Sprintf("Starting pprof server on %s...", c.PprofAddr))
-	pprofErrChan := make(chan error, 1)
-	go func() {
-		if err := c.pprofServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			c.Logger.Error(fmt.Sprintf("Error starting HTTP server: %v", err))
-			pprofErrChan <- err
-			c.closeDone()
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := waitForServerWithErrChan(ctx, c.PprofAddr, pprofErrChan); err != nil {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", c.PprofAddr)
+	if err != nil {
 		c.Logger.Error(fmt.Sprintf("pprof server failed to start: %v", err))
 		return fmt.Errorf("pprof server startup failed: %w", err)
 	}
-	c.Logger.Info(fmt.Sprintf("pprof server ready on %s", c.PprofAddr))
+	c.pprofListener = ln
 	return nil
 }
 
-// startWebServer starts the web UI server when enabled, or logs that it is
-// disabled. Returns an error when the server cannot bind its address: Start
-// binds before it returns, so a taken address fails startup here instead of
-// a probe of the address finding whatever else answers on it.
-func (c *DaemonCommand) startWebServer() error {
+// servePprofServer serves pprof on the address bindPprofServer bound, if any.
+// It keeps serving until the process exits, after the scheduler has stopped.
+func (c *DaemonCommand) servePprofServer() {
+	ln := c.pprofListener
+	if ln == nil {
+		return
+	}
+	go func() {
+		if err := c.pprofServer.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			c.Logger.Error(fmt.Sprintf("pprof server stopped serving: %v", err))
+		}
+	}()
+	c.Logger.Info(fmt.Sprintf("pprof server ready on %s", c.PprofAddr))
+}
+
+// bindWebServer binds the web UI address when the web UI is enabled. Returns
+// an error when the address cannot be bound: a taken address fails startup
+// here instead of a probe of the address finding whatever else answers on it.
+func (c *DaemonCommand) bindWebServer() error {
 	if !c.EnableWeb {
 		c.Logger.Info("web server disabled")
 		return nil
 	}
 	c.Logger.Info(fmt.Sprintf("Starting web server on %s...", c.WebAddr))
+	if err := c.webServer.Listen(); err != nil {
+		c.Logger.Error(fmt.Sprintf("web server failed to start: %v", err))
+		return fmt.Errorf("web server startup failed: %w", err)
+	}
+	return nil
+}
+
+// serveWebServer serves the web UI on the address bindWebServer bound.
+func (c *DaemonCommand) serveWebServer() error {
+	if !c.EnableWeb {
+		return nil
+	}
 	if err := c.webServer.Start(); err != nil {
 		c.Logger.Error(fmt.Sprintf("web server failed to start: %v", err))
 		return fmt.Errorf("web server startup failed: %w", err)
 	}
 	c.Logger.Info(fmt.Sprintf("Web UI ready at http://%s", c.WebAddr))
 	return nil
+}
+
+// releaseListeners closes the addresses bound for a startup that then failed.
+func (c *DaemonCommand) releaseListeners() {
+	if c.pprofListener != nil {
+		_ = c.pprofListener.Close()
+		c.pprofListener = nil
+	}
+	if c.EnableWeb && c.webServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = c.webServer.Shutdown(ctx)
+	}
 }
 
 func (c *DaemonCommand) shutdown() error {
@@ -571,28 +613,6 @@ func (c *DaemonCommand) restoreJobHistory(config *Config) {
 	maxAge := config.Global.SaveConfig.GetRestoreHistoryMaxAge()
 	if err := middlewares.RestoreHistory(saveFolder, maxAge, c.scheduler.Jobs, c.Logger); err != nil {
 		c.Logger.Warn(fmt.Sprintf("Failed to restore job history: %v", err))
-	}
-}
-
-func waitForServerWithErrChan(ctx context.Context, addr string, errChan <-chan error) error {
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("timeout waiting for server: %w", ctx.Err())
-		case err := <-errChan:
-			if err != nil {
-				return fmt.Errorf("server failed to start: %w", err)
-			}
-		case <-ticker.C:
-			conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
-				return nil
-			}
-		}
 	}
 }
 
