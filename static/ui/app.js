@@ -1823,11 +1823,9 @@ async function saveJob() {
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   // Until a dashboard request sent after this point is adopted, the job
-  // list still holds the values from before the update; Edit takes them
+  // list still holds the values from before the save; Edit takes them
   // from here instead.
-  if (done === 'updated') {
-    lastUpdate = {name, fields: {type, schedule, command, image, container, file, service, exec, user}, seq: refreshSeq};
-  }
+  lastSaved = {name, fields: {type, schedule, command, image, container, file, service, exec, user}, seq: refreshSeq};
   toast.success(`Job "${name}" ${done}.`);
   // The user changed the form or opened another job meanwhile: the form
   // and the tab are theirs now, so only the job list is refreshed. A form
@@ -1835,22 +1833,7 @@ async function saveJob() {
   // submit would be refused as a duplicate.
   if (state !== formState) {
     if (!editing && document.getElementById('jobName').value === name) editAsSaved(name);
-    // The user opened this job again while its update was in flight: Edit
-    // filled the form from the job list, which still held the values from
-    // before the update, and a submit of them would undo it (#1015).
-    if (done === 'updated' && editing === name && reopened?.name === name && reopened.state > state) {
-      if (reopened.state === formState) {
-        // Nothing typed since: the form shows what was saved.
-        fillForm(lastUpdate.fields);
-      } else {
-        // Typed since: the input stays, and the user is told what the
-        // rest of the form holds.
-        staleNotice = `Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`;
-        toast.error(staleNotice);
-        void refresh();
-        return;
-      }
-    }
+    settleReopenedForm(name, done, state);
     void refresh();
     return;
   }
@@ -1916,9 +1899,25 @@ let staleNotice = null;
 function dropStaleNotice() {
   if (staleNotice) { toast.dismiss(staleNotice); staleNotice = null; }
 }
-// The values of the last successful update, and the last dashboard request
+// The values of the last successful save, and the last dashboard request
 // sent before it succeeded (see saveJob).
-let lastUpdate = null;
+let lastSaved = null;
+/* The user opened this job again while its update was in flight: Edit
+   filled the form from the job list, which still held the values from
+   before the update, and a submit of them would undo it (#1015). Called
+   for a save whose form has changed since its submit. */
+function settleReopenedForm(name, done, state) {
+  if (done !== 'updated' || editing !== name || reopened?.name !== name || reopened.state <= state) return;
+  if (reopened.state === formState) {
+    // Nothing typed since: the form shows what was saved.
+    fillForm(lastSaved.fields);
+    return;
+  }
+  // Typed since: the input stays, and the user is told what the rest of
+  // the form holds.
+  staleNotice = `Job "${name}" updated. The form still shows its values from before this update: submitting it brings them back. Open the job again to edit the saved values.`;
+  toast.error(staleNotice);
+}
 /* Sets the fields a save sends, as they were sent; the name and the
    editing state stay. Setting them fires no input event, so the form
    state does not change. */
@@ -1967,8 +1966,8 @@ function editJob(name) {
   }
   document.getElementById('jobUser').value = user;
   setExecSwitch(j.config.Exec || false);
-  // Updated, and the job list is not yet from after the update.
-  if (lastUpdate?.name === name && adoptedSeq <= lastUpdate.seq) fillForm(lastUpdate.fields);
+  // Saved, and the job list is not yet from after the save.
+  if (lastSaved?.name === name && adoptedSeq <= lastSaved.seq) fillForm(lastSaved.fields);
   editing = name;
   reopened = {name, state: formState};
   updateFormChrome();

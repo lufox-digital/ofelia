@@ -125,7 +125,7 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 		if _, err := chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__release()`)); err != nil {
 			t.Fatalf("answer the held update: %v", err)
 		}
-		if got := waitFor("wait for the update", `String(window.__jobReq.done)`, "true"); got != "true" {
+		if waitFor("wait for the update", `String(window.__jobReq.done)`, "true") != "true" {
 			t.Fatal("the held update did not finish within 10s")
 		}
 	}
