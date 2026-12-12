@@ -410,24 +410,16 @@ func (c *DaemonCommand) startPprofServer() error {
 }
 
 // startWebServer starts the web UI server when enabled, or logs that it is
-// disabled. Returns an error when the server fails to become ready within 5 s.
+// disabled. Returns an error when the server cannot bind its address: Start
+// binds before it returns, so a taken address fails startup here instead of
+// a probe of the address finding whatever else answers on it.
 func (c *DaemonCommand) startWebServer() error {
 	if !c.EnableWeb {
 		c.Logger.Info("web server disabled")
 		return nil
 	}
 	c.Logger.Info(fmt.Sprintf("Starting web server on %s...", c.WebAddr))
-	webErrChan := make(chan error, 1)
-	go func() {
-		if err := c.webServer.Start(); err != nil {
-			c.Logger.Error(fmt.Sprintf("Error starting web server: %v", err))
-			webErrChan <- err
-			c.closeDone()
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := waitForServerWithErrChan(ctx, c.WebAddr, webErrChan); err != nil {
+	if err := c.webServer.Start(); err != nil {
 		c.Logger.Error(fmt.Sprintf("web server failed to start: %v", err))
 		return fmt.Errorf("web server startup failed: %w", err)
 	}

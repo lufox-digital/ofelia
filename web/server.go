@@ -399,11 +399,27 @@ func (s *Server) newMux(hc *HealthChecker, ui http.Handler) *http.ServeMux {
 	return mux
 }
 
-// Start serves in a background goroutine and returns immediately, always with
-// a nil error. ListenAndServe's error is discarded, so a failure to bind addr
-// shows up as refused connections rather than as a return value here — check
-// reachability if you need to know the listener came up. Stop with Shutdown.
-func (s *Server) Start() error { go func() { _ = s.srv.ListenAndServe() }(); return nil }
+// Start binds addr and serves on it in a background goroutine. A failure to
+// bind (the address is taken or invalid) is returned here, so a caller never
+// takes a server that is not listening, or another process on the same
+// address, for this one. An error from serving after the bind, other than the
+// one Shutdown causes, is logged. Stop with Shutdown.
+func (s *Server) Start() error {
+	addr := s.srv.Addr
+	if addr == "" {
+		addr = ":http" // what ListenAndServe would use
+	}
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	go func() {
+		if err := s.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			s.scheduler.Logger.Error("web server stopped serving", "addr", addr, "error", err)
+		}
+	}()
+	return nil
+}
 
 // Shutdown stops the background goroutines of the rate limiter and the token
 // manager, then gracefully shuts the HTTP server down, letting in-flight
