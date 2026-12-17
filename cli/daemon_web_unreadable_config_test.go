@@ -145,3 +145,19 @@ func TestBoot_UnreadableConfigServesWebWithAuthFlags(t *testing.T) {
 
 	assert.NotNil(t, cmd.webServer, "web auth set by flag does not depend on the config file")
 }
+
+// A forward-slash glob loads its config on Windows as it did with
+// filepath.Glob; without that the daemon boots with the empty fallback
+// config and the web auth settings in the file never apply.
+func TestBoot_ForwardSlashGlobLoadsConfig(t *testing.T) {
+	// Not parallel - modifies global newDockerHandler
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.ini"), []byte(
+		"[global]\nweb-auth-enabled = true\nweb-username = admin\n"+
+			"web-password-hash = $2a$10$abcdefghijklmnopqrstuuJ5pXyBh2f8yQ0XtqX7mJ8u5Yb8l1hJG\n"), 0o600))
+
+	cmd, _ := bootWithWebFlag(t, dir+"/*.ini", false)
+
+	assert.NotNil(t, cmd.webServer, "the config behind the forward-slash glob must load")
+	assert.True(t, cmd.EnableWeb)
+}

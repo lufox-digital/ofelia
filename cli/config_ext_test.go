@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -80,6 +81,113 @@ func TestResolveConfigFiles_GlobMatch(t *testing.T) {
 	assert.Len(t, files, 2)
 	// Files should be sorted
 	assert.Less(t, files[0], files[1], "files should be sorted: %v", files)
+}
+
+// A glob that reaches a directory it cannot list must fail, not load the
+// files it could reach: the skipped file may be the one that turns web
+// auth on.
+func TestResolveConfigFiles_UnlistableDirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+
+	tmpDir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		dir := filepath.Join(tmpDir, name)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.ini"), []byte("[global]\n"), 0o600))
+	}
+	unlistable := filepath.Join(tmpDir, "b")
+	// Enterable, not listable: the file is there, the glob cannot see it.
+	require.NoError(t, os.Chmod(unlistable, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(unlistable, 0o700) })
+
+	_, err := resolveConfigFiles(filepath.Join(tmpDir, "*", "config.ini"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), unlistable)
+}
+
+// The input classes the config resolver can see, and which way each one
+// goes. A class that matches nothing falls back to the literal pattern,
+// which the load then fails on, keeping unauthenticated web access off;
+// the boot-level classes are covered in daemon_web_unreadable_config_test.go.
+func TestResolveConfigFiles_InputClasses(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "a.ini"), []byte("[global]\n"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(tmpDir, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sub", "config.ini"), []byte("[global]\n"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join(tmpDir, "gone.ini"), filepath.Join(tmpDir, "z.ini")))
+	require.NoError(t, os.Symlink(filepath.Join(tmpDir, "sub"), filepath.Join(tmpDir, "link")))
+	if runtime.GOOS != "windows" {
+		// A directory name ending in ':' is not a volume name on Unix;
+		// the glob must still reach the file under it.
+		require.NoError(t, os.Mkdir(filepath.Join(tmpDir, "auth:"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "auth:", "config.ini"), []byte("[global]\n"), 0o600))
+	}
+
+	cases := map[string]struct {
+		pattern string
+		want    []string
+	}{
+		// No match: the pattern itself is the literal fallback.
+		"missing path":          {filepath.Join(tmpDir, "absent", "*.ini"), nil},
+		"literal prefix a file": {filepath.Join(tmpDir, "a.ini", "*.ini"), nil},
+		// ".." is not resolved away: missing does not exist, so the
+		// pattern reaches nothing even though a.ini sits beside it.
+		"dotdot after missing": {tmpDir + "/missing/../*.ini", nil},
+		// Matches, including the dangling symlink: the load fails on
+		// reading it, it is not silently skipped.
+		"dangling match":     {filepath.Join(tmpDir, "*.ini"), []string{"a.ini", "z.ini"}},
+		"directory as match": {filepath.Join(tmpDir, "sub"), nil},
+		"dotdot after real":  {tmpDir + "/sub/../a*.ini", []string{"a.ini"}},
+		// ".." after a symlink is resolved by the filesystem, not
+		// lexically: link points at sub, so this reaches tmpDir.
+		"dotdot after symlink": {tmpDir + "/link/../*.ini", []string{"a.ini", "z.ini"}},
+		// A forward slash separates segments on Windows too, as it
+		// did with filepath.Glob.
+		"forward slash": {tmpDir + "/*.ini", []string{"a.ini", "z.ini"}},
+	}
+	if runtime.GOOS == "windows" {
+		cases["meta in directory"] = struct {
+			pattern string
+			want    []string
+		}{filepath.Join(tmpDir, "*", "config.ini"), []string{filepath.Join("link", "config.ini"), filepath.Join("sub", "config.ini")}}
+	} else {
+		cases["meta in directory"] = struct {
+			pattern string
+			want    []string
+		}{filepath.Join(tmpDir, "*", "config.ini"), []string{
+			filepath.Join("auth:", "config.ini"),
+			filepath.Join("link", "config.ini"),
+			filepath.Join("sub", "config.ini"),
+		}}
+		// The ':' exception is for a bare volume name only, so a
+		// literal directory ending in ':' is joined with a separator.
+		cases["colon directory"] = struct {
+			pattern string
+			want    []string
+		}{filepath.Join(tmpDir, "auth:", "*.ini"), []string{filepath.Join("auth:", "config.ini")}}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files, err := resolveConfigFiles(tc.pattern)
+			require.NoError(t, err)
+			if tc.want == nil {
+				// Either the literal fallback or the one literal
+				// path the pattern names.
+				assert.Equal(t, []string{tc.pattern}, files)
+				return
+			}
+			require.Len(t, files, len(tc.want))
+			for i, want := range tc.want {
+				assert.Equal(t, filepath.Join(tmpDir, want), filepath.Clean(files[i]))
+			}
+		})
+	}
 }
 
 func TestLatestChanged_NoChange(t *testing.T) {

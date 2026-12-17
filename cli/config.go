@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -231,18 +232,173 @@ func newScratchConfig(c *Config) *Config {
 }
 
 // resolveConfigFiles returns files matching the given pattern. If no file
-// matches, the pattern itself is treated as a literal path.
+// matches, the pattern itself is treated as a literal path. A directory the
+// pattern reaches but cannot list is an error, not a partial match: the
+// files it holds may be the ones that turn web auth on, so loading the rest
+// would start the web UI without a login. filepath.Glob drops that error,
+// which is why the pattern is walked here instead.
 func resolveConfigFiles(pattern string) ([]string, error) {
-	files, err := filepath.Glob(pattern)
-	if err != nil {
+	files, err := globConfigPattern(pattern)
+	if errors.Is(err, filepath.ErrBadPattern) {
 		//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
 		return nil, fmt.Errorf("invalid glob pattern %q: %w\n  → Check pattern syntax (wildcards: *, ?, [abc])\n  → Example valid patterns: '/etc/ofelia/*.ini', '/etc/ofelia/config-*.ini'\n  → Escape special characters if using literal brackets\n  → Verify directory path exists before the pattern", pattern, err)
+	}
+	if err != nil {
+		//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
+		return nil, fmt.Errorf("failed to resolve config pattern %q: %w\n  → Check the directories the pattern reaches are readable and enterable: ls -ld <directory>\n  → A config file in a directory that cannot be listed would be skipped silently", pattern, err)
 	}
 	if len(files) == 0 {
 		files = []string{pattern}
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// globConfigPattern is filepath.Glob with the I/O errors kept: a directory
+// that cannot be listed fails the match instead of contributing nothing.
+// A path that simply is not there still matches nothing.
+func globConfigPattern(pattern string) ([]string, error) {
+	if !strings.ContainsAny(pattern, globMeta) {
+		return nil, nil
+	}
+	dir, segments, err := splitGlobPattern(pattern)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	if err := globWalk(dir, segments, false, &files); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// splitGlobPattern splits pattern into the directory the walk starts in and
+// the segments below it. Segments are split on os.IsPathSeparator, like
+// filepath.Glob, so a Windows pattern may use '/' as well as '\'. On Unix
+// only '/' separates, so a backslash keeps escaping the next character.
+func splitGlobPattern(pattern string) (string, []string, error) {
+	volume := filepath.VolumeName(pattern)
+	rest := pattern[len(volume):]
+	dir := "."
+	if len(rest) > 0 && os.IsPathSeparator(rest[0]) {
+		dir = volume + string(filepath.Separator)
+		rest = strings.TrimLeftFunc(rest, func(r rune) bool {
+			return r == '/' || r == rune(filepath.Separator)
+		})
+	} else if volume != "" {
+		dir = volume
+	}
+
+	var segments []string
+	for _, segment := range splitPathSegments(rest) {
+		if segment == "" || segment == "." {
+			continue
+		}
+		if err := validateGlobSegment(segment); err != nil {
+			return "", nil, err
+		}
+		segments = append(segments, segment)
+	}
+	return dir, segments, nil
+}
+
+// splitPathSegments splits rest at every path separator the operating
+// system accepts.
+func splitPathSegments(rest string) []string {
+	var segments []string
+	start := 0
+	for i := range len(rest) {
+		if os.IsPathSeparator(rest[i]) {
+			segments = append(segments, rest[start:i])
+			start = i + 1
+		}
+	}
+	return append(segments, rest[start:])
+}
+
+// validateGlobSegment reports a malformed glob segment before the walk
+// starts, so matching a directory entry cannot fail later.
+func validateGlobSegment(segment string) error {
+	if !strings.ContainsAny(segment, globMeta) {
+		return nil
+	}
+	if _, err := filepath.Match(segment, ""); err != nil {
+		return fmt.Errorf("invalid glob segment %q: %w", segment, err)
+	}
+	return nil
+}
+
+// appendPathSegment joins name onto dir by concatenation, not filepath.Join:
+// Join would resolve a ".." in the literal prefix lexically, so
+// "missing/../*.ini" would match files the old filepath.Glob never reached
+// and "link/../*.ini" could load from a different directory than the
+// symlink points into.
+func appendPathSegment(dir, name string) string {
+	if dir == "." {
+		return name
+	}
+	if last := dir[len(dir)-1]; os.IsPathSeparator(last) || dir == filepath.VolumeName(dir) {
+		return dir + name
+	}
+	return dir + string(filepath.Separator) + name
+}
+
+// globWalk matches segments below dir, appending the paths that match.
+// afterMeta mirrors filepath.Glob: once a segment has matched by listing a
+// directory, every later segment is matched that way too, even a literal
+// one, so a directory that cannot be listed hides the files under it from
+// the glob — and here that failure is returned instead of dropped.
+func globWalk(dir string, segments []string, afterMeta bool, files *[]string) error {
+	if len(segments) == 0 {
+		*files = append(*files, dir)
+		return nil
+	}
+	segment, rest := segments[0], segments[1:]
+	if !afterMeta && !strings.ContainsAny(segment, globMeta) {
+		return globWalk(appendPathSegment(dir, segment), rest, false, files)
+	}
+	return globWalkListed(dir, segment, rest, files)
+}
+
+// globWalkListed matches one segment against the entries of dir and walks
+// on from each match. A dir that is not there, or is not a directory,
+// matches nothing; a dir that cannot be listed is an error.
+func globWalkListed(dir, segment string, rest []string, files *[]string) error {
+	entries, err := listGlobDir(dir)
+	if err != nil || entries == nil {
+		return err
+	}
+	for _, entry := range entries {
+		// The segment was validated in splitGlobPattern, so Match
+		// cannot report a malformed pattern here.
+		if matched, _ := filepath.Match(segment, entry.Name()); matched {
+			if err := globWalk(appendPathSegment(dir, entry.Name()), rest, true, files); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// listGlobDir lists dir for globWalkListed. It returns no entries and no
+// error when dir does not exist or is not a directory: such a pattern
+// simply matches nothing, and the caller falls back to the literal path.
+func listGlobDir(dir string) ([]os.DirEntry, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("cannot check directory %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list directory %q: %w", dir, err)
+	}
+	return entries, nil
 }
 
 // iniLoadOptions is how every INI config is read. A # or ; starts an inline

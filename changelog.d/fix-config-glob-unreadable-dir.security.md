@@ -1,0 +1,1 @@
+- A config glob that reaches a directory it cannot list now fails the load instead of silently skipping that directory's files, which could be the ones that turn web auth on (#982).
