@@ -37,6 +37,8 @@ func isRemoteOrDevicePath(path string) bool {
 // follows Go's filepath.IsLocal, plus COM0 and LPT0; a name with an
 // extension is refused even where Windows 11 no longer opens the device.
 func hasReservedDeviceName(path string) bool {
+	// The volume goes first: in the drive-relative C:NUL, the element is NUL.
+	path = path[len(filepath.VolumeName(path)):]
 	for _, element := range strings.Split(path, "/") {
 		if i := strings.IndexAny(element, ".:"); i >= 0 {
 			element = element[:i]

@@ -86,3 +86,21 @@ func TestValidateFilePath_Windows(t *testing.T) {
 		})
 	}
 }
+
+// ValidateLocalPath runs before the compose loader opens a registration's
+// paths, so a drive-relative device name must not pass it.
+func TestValidateLocalPath_WindowsDriveRelativeDevice(t *testing.T) {
+	t.Parallel()
+	v := NewCommandValidator()
+	for _, path := range []string{"C:NUL", "C:CON", "c:com1.yaml", `C:\srv\CON`} {
+		err := v.ValidateLocalPath(path)
+		if err == nil || !strings.Contains(err.Error(), "reserved device") {
+			t.Errorf("ValidateLocalPath(%q) = %v, want an error containing %q", path, err, "reserved device")
+		}
+	}
+	for _, path := range []string{"C:compose.yaml", `C:\srv\console.yaml`} {
+		if err := v.ValidateLocalPath(path); err != nil {
+			t.Errorf("ValidateLocalPath(%q) = %v, want no error", path, err)
+		}
+	}
+}

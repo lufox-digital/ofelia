@@ -54,6 +54,10 @@ func TestComposeProject_RefusedPathNeverReachesLoader(t *testing.T) {
 			"file = compose.yaml\nproject-directory = \\\\.\\pipe\\x\n",
 			[]string{"invalid compose project directory", "network share or device"},
 		}
+		cases["drive-relative device"] = pathCase{
+			"file = C:NUL\n",
+			[]string{"invalid compose file path", "reserved device"},
+		}
 		cases["second file of a merge is a device"] = pathCase{
 			"file = compose.yaml\nfile = C:\\srv\\CON\n",
 			[]string{"invalid compose file path", "reserved device"},
