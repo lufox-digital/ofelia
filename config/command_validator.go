@@ -102,6 +102,9 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 	if isSensitivePath(path, cleaned) {
 		return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
 	}
+	if hasReservedDeviceName(path) {
+		return fmt.Errorf("file path names a reserved device: %s", path)
+	}
 
 	// Then check for valid characters
 	if !v.filePathPattern.MatchString(path) {

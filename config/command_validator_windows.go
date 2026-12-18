@@ -30,6 +30,42 @@ func isRemoteOrDevicePath(path string) bool {
 	return strings.HasPrefix(filepath.ToSlash(path), "//") || (volume != "" && !isDriveLetter(volume))
 }
 
+// hasReservedDeviceName reports whether an element of a slash path is a
+// reserved DOS device name, in any case and with any extension: CON, PRN,
+// AUX, NUL, CONIN$, CONOUT$, and COM or LPT followed by a digit or by ¹, ²
+// or ³. Opening such a path opens the device, in any directory. The list
+// follows Go's filepath.IsLocal, plus COM0 and LPT0; a name with an
+// extension is refused even where Windows 11 no longer opens the device.
+func hasReservedDeviceName(path string) bool {
+	for _, element := range strings.Split(path, "/") {
+		if i := strings.IndexAny(element, ".:"); i >= 0 {
+			element = element[:i]
+		}
+		if isReservedDeviceBaseName(strings.TrimRight(element, " ")) {
+			return true
+		}
+	}
+	return false
+}
+
+func isReservedDeviceBaseName(name string) bool {
+	switch strings.ToUpper(name) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(name) < 4 {
+		return false
+	}
+	switch strings.ToUpper(name[:3]) {
+	case "COM", "LPT":
+		switch name[3:] {
+		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3":
+			return true
+		}
+	}
+	return false
+}
+
 func isDriveLetter(volume string) bool {
 	return len(volume) == 2 && volume[1] == ':' &&
 		(('a' <= volume[0] && volume[0] <= 'z') || ('A' <= volume[0] && volume[0] <= 'Z'))
