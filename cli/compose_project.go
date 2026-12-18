@@ -13,6 +13,7 @@ import (
 
 	ini "gopkg.in/ini.v1"
 
+	cfgvalidator "github.com/netresearch/ofelia/config"
 	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/core/composeproject"
 	"github.com/netresearch/ofelia/middlewares"
@@ -260,11 +261,50 @@ func (c *Config) currentComposeRevision(ctx context.Context, name string, p *Com
 	if cliErr != nil {
 		return rejectedRevisionPrefix + cliErr.Error()
 	}
-	project, err := composeProjectLoader.Load(ctx, composeSpec(name, p))
+	project, err := loadComposeProject(ctx, name, p)
 	if err != nil {
-		return rejectedRevisionPrefix + fmt.Errorf("load compose project %q: %w", name, err).Error()
+		return rejectedRevisionPrefix + err.Error()
 	}
 	return project.Revision
+}
+
+// loadComposeProject refuses share and device paths of the registration,
+// then loads it. The check comes first because the loader opens the files:
+// on Windows, opening a path on a share sends the user's credentials to its
+// server.
+func loadComposeProject(ctx context.Context, name string, p *ComposeProjectConfig) (*composeproject.Project, error) {
+	if err := validateComposeProjectPaths(p); err != nil {
+		return nil, fmt.Errorf("load compose project %q: %w", name, err)
+	}
+	project, err := composeProjectLoader.Load(ctx, composeSpec(name, p))
+	if err != nil {
+		return nil, fmt.Errorf("load compose project %q: %w", name, err)
+	}
+	return project, nil
+}
+
+// validateComposeProjectPaths refuses a file, env file or project directory
+// of a registration that is on a share or names a device, because the loader
+// opens them. The full ValidateFilePath applies when a job runs
+// (core.ComposeJob projectArgs).
+func validateComposeProjectPaths(p *ComposeProjectConfig) error {
+	validator := cfgvalidator.NewCommandValidator()
+	for _, f := range p.Files {
+		if err := validator.ValidateLocalPath(f); err != nil {
+			return fmt.Errorf("invalid compose file path: %w", err)
+		}
+	}
+	for _, f := range p.EnvFiles {
+		if err := validator.ValidateLocalPath(f); err != nil {
+			return fmt.Errorf("invalid compose env file path: %w", err)
+		}
+	}
+	if p.ProjectDirectory != "" {
+		if err := validator.ValidateLocalPath(p.ProjectDirectory); err != nil {
+			return fmt.Errorf("invalid compose project directory: %w", err)
+		}
+	}
+	return nil
 }
 
 // expandComposeProject validates one registration before creating its scheduled jobs, which share the accepted
@@ -272,9 +312,9 @@ func (c *Config) currentComposeRevision(ctx context.Context, name string, p *Com
 func (c *Config) expandComposeProject(name string, p *ComposeProjectConfig) error {
 	ctx, cancel := context.WithTimeout(context.Background(), composeProjectLoadTimeout)
 	defer cancel()
-	project, err := composeProjectLoader.Load(ctx, composeSpec(name, p))
+	project, err := loadComposeProject(ctx, name, p)
 	if err != nil {
-		return fmt.Errorf("load compose project %q: %w", name, err)
+		return err
 	}
 	c.composeFiles = append(c.composeFiles, p.Files...)
 	c.composeFiles = append(c.composeFiles, p.EnvFiles...)

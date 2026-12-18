@@ -1,0 +1,2 @@
+- Windows: a `[compose-project]` is no longer rejected because its directory or file paths contain a drive letter, backslashes or an 8.3 short name such as `RUNNER~1`; before, every project loaded on Windows failed with "invalid compose project directory" ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- Windows: the released binary accepts named time zones (`CRON_TZ=Europe/Berlin`, a Compose `timezone:`) on hosts without a Go installation; it now carries its own time zone database ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
