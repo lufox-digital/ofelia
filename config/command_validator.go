@@ -76,10 +76,8 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 		return fmt.Errorf("file path too long (max 4096 characters)")
 	}
 
-	// A network share or device path reaches outside the local file system
-	// (on Windows it also sends the user's credentials to the share).
-	if isRemoteOrDevicePath(path) {
-		return fmt.Errorf("file path names a network share or device: %s", path)
+	if err := v.ValidateLocalPath(path); err != nil {
+		return err
 	}
 
 	// Normalize path to prevent tricks. On Windows a backslash separates
@@ -102,15 +100,27 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 	if isSensitivePath(path, cleaned) {
 		return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
 	}
-	if hasReservedDeviceName(path) {
-		return fmt.Errorf("file path names a reserved device: %s", path)
-	}
 
 	// Then check for valid characters
 	if !v.filePathPattern.MatchString(path) {
 		return fmt.Errorf("file path contains invalid characters: %s", path)
 	}
 
+	return nil
+}
+
+// ValidateLocalPath refuses only a path that leaves the local file system
+// or opens a device: on Windows a network share or device namespace, or a
+// reserved device name such as NUL in any element. It is the check for a
+// path that is opened before ValidateFilePath applies.
+func (v *CommandValidator) ValidateLocalPath(path string) error {
+	// A share path also sends the user's credentials to the share's server.
+	if isRemoteOrDevicePath(path) {
+		return fmt.Errorf("file path names a network share or device: %s", path)
+	}
+	if hasReservedDeviceName(filepath.ToSlash(path)) {
+		return fmt.Errorf("file path names a reserved device: %s", path)
+	}
 	return nil
 }
 
@@ -124,14 +134,20 @@ func cleanPath(path string) string {
 // isSensitivePath reports whether a slash-separated path, or its form
 // from cleanPath, lies in a system directory: "/srv/app/.././../etc/passwd"
 // is caught like "/etc/passwd". A relative path with ".." stays allowed;
-// only where it leads is checked.
+// only where it leads is checked. The Unix directories apply only to a
+// path without a volume name, so C:/dev/shop is not /dev, and the Windows
+// directories only to a rooted path, so ../Windows/build is not C:/Windows.
 func isSensitivePath(path, cleaned string) bool {
-	for _, prefix := range []string{"/etc/", "/proc/", "/sys/", "/dev/"} {
-		if strings.HasPrefix(path, prefix) || strings.HasPrefix(cleaned+"/", prefix) {
-			return true
+	volume := filepath.VolumeName(path)
+	if volume == "" {
+		for _, prefix := range []string{"/etc/", "/proc/", "/sys/", "/dev/"} {
+			if strings.HasPrefix(path, prefix) || strings.HasPrefix(cleaned+"/", prefix) {
+				return true
+			}
 		}
 	}
-	return isSystemSensitivePath(cleaned)
+	rooted := volume != "" || strings.HasPrefix(path, "/")
+	return rooted && isSystemSensitivePath(cleaned)
 }
 
 // ValidateCommandArgs validates command arguments for safety

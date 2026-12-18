@@ -268,10 +268,10 @@ func (c *Config) currentComposeRevision(ctx context.Context, name string, p *Com
 	return project.Revision
 }
 
-// loadComposeProject checks the registration's paths, then loads it. The
-// check comes first because the loader opens the files: on Windows, opening
-// a path on a share sends the user's credentials to its server, before a
-// job run would refuse the same path.
+// loadComposeProject refuses share and device paths of the registration,
+// then loads it. The check comes first because the loader opens the files:
+// on Windows, opening a path on a share sends the user's credentials to its
+// server.
 func loadComposeProject(ctx context.Context, name string, p *ComposeProjectConfig) (*composeproject.Project, error) {
 	if err := validateComposeProjectPaths(p); err != nil {
 		return nil, fmt.Errorf("load compose project %q: %w", name, err)
@@ -283,23 +283,24 @@ func loadComposeProject(ctx context.Context, name string, p *ComposeProjectConfi
 	return project, nil
 }
 
-// validateComposeProjectPaths applies the path check of a job run
-// (core.ComposeJob projectArgs) to the files, env files and project
-// directory of a registration.
+// validateComposeProjectPaths refuses a file, env file or project directory
+// of a registration that is on a share or names a device, because the loader
+// opens them. The full ValidateFilePath applies when a job runs
+// (core.ComposeJob projectArgs).
 func validateComposeProjectPaths(p *ComposeProjectConfig) error {
 	validator := cfgvalidator.NewCommandValidator()
 	for _, f := range p.Files {
-		if err := validator.ValidateFilePath(f); err != nil {
+		if err := validator.ValidateLocalPath(f); err != nil {
 			return fmt.Errorf("invalid compose file path: %w", err)
 		}
 	}
 	for _, f := range p.EnvFiles {
-		if err := validator.ValidateFilePath(f); err != nil {
+		if err := validator.ValidateLocalPath(f); err != nil {
 			return fmt.Errorf("invalid compose env file path: %w", err)
 		}
 	}
 	if p.ProjectDirectory != "" {
-		if err := validator.ValidateFilePath(p.ProjectDirectory); err != nil {
+		if err := validator.ValidateLocalPath(p.ProjectDirectory); err != nil {
 			return fmt.Errorf("invalid compose project directory: %w", err)
 		}
 	}

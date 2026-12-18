@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,20 +25,41 @@ func (r *recordingComposeLoader) Load(_ context.Context, spec composeproject.Spe
 
 // TestComposeProject_RefusedPathNeverReachesLoader swaps the package loader;
 // it must not run in parallel with tests that build compose projects. The
-// loader opens the files, so a path the job would refuse at run time must be
+// loader opens the files, so a path on a share or naming a device must be
 // refused before loading: on Windows, opening a path on a share sends the
-// user's credentials to its server.
+// user's credentials to its server. Every other path reaches the loader as
+// before; the full path check applies when a job runs.
 func TestComposeProject_RefusedPathNeverReachesLoader(t *testing.T) {
-	for name, tc := range map[string]struct {
+	type pathCase struct {
 		section string
-		wantErr string
-	}{
-		"file on a share":           {"file = \\\\evil.example\\s\\compose.yaml\n", "invalid compose file path"},
-		"env file":                  {"file = compose.yaml\nenv-file = /etc/shop.env\n", "invalid compose env file path"},
-		"project directory":         {"file = compose.yaml\nproject-directory = ../../srv\n", "invalid compose project directory"},
-		"second file of a merge":    {"file = compose.yaml\nfile = /proc/self/environ\n", "invalid compose file path"},
-		"accepted paths are loaded": {"file = compose.yaml\nenv-file = shop.env\nproject-directory = ../srv\n", ""},
-	} {
+		wantErr []string
+	}
+	cases := map[string]pathCase{
+		"accepted paths are loaded":       {"file = compose.yaml\nenv-file = shop.env\nproject-directory = ../srv\n", nil},
+		"env file in /etc":                {"file = compose.yaml\nenv-file = /etc/shop/app.env\n", nil},
+		"file with a space":               {"file = /srv/My Stack/compose.yaml\n", nil},
+		"file with a plus":                {"file = /srv/app+prod/compose.yaml\n", nil},
+		"project directory two levels up": {"file = compose.yaml\nproject-directory = ../../srv\n", nil},
+	}
+	if runtime.GOOS == "windows" {
+		cases["file on a share"] = pathCase{
+			"file = \\\\evil.example\\s\\compose.yaml\n",
+			[]string{"invalid compose file path", "network share or device"},
+		}
+		cases["env file on a share"] = pathCase{
+			"file = compose.yaml\nenv-file = //evil.example/s/.env\n",
+			[]string{"invalid compose env file path", "network share or device"},
+		}
+		cases["project directory in the device namespace"] = pathCase{
+			"file = compose.yaml\nproject-directory = \\\\.\\pipe\\x\n",
+			[]string{"invalid compose project directory", "network share or device"},
+		}
+		cases["second file of a merge is a device"] = pathCase{
+			"file = compose.yaml\nfile = C:\\srv\\CON\n",
+			[]string{"invalid compose file path", "reserved device"},
+		}
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			loader := &recordingComposeLoader{}
 			old := composeProjectLoader
@@ -50,12 +72,14 @@ func TestComposeProject_RefusedPathNeverReachesLoader(t *testing.T) {
 			require.NoError(t, err)
 			changed := c.composeProjectsChanged()
 
-			if tc.wantErr == "" {
+			if tc.wantErr == nil {
 				assert.Len(t, loader.specs, 2, "the load and the reload poll reach the loader")
 				assert.False(t, handler.HasError("rejected"))
 				return
 			}
-			assert.True(t, handler.HasError(tc.wantErr), "the project is rejected for its path")
+			for _, want := range tc.wantErr {
+				assert.True(t, handler.HasError(want), "the rejection names %q", want)
+			}
 			assert.Empty(t, loader.specs, "a refused path must reach neither the load nor the reload poll")
 			assert.False(t, changed, "an unchanged refusal must not reload on every poll")
 		})
