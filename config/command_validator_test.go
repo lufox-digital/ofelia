@@ -101,6 +101,11 @@ func TestValidateFilePath(t *testing.T) {
 		{"system directory sys", "/sys/power/state", true, "sensitive directory"},
 		{"system directory dev", "/dev/null", true, "sensitive directory"},
 		{"directory traversal", "../../../../../../etc/passwd", true, "dangerous pattern"},
+		{"traversal with a dot element between", "/srv/app/.././../etc/passwd", true, "dangerous pattern"},
+		{"one parent element", "../docker-compose.yml", true, "dangerous pattern"},
+		{"parent element inside", "configs/../docker-compose.yml", true, "dangerous pattern"},
+		{"dot element before a sensitive directory", "/./etc/passwd", true, "sensitive"},
+		{"three dots is a name", "configs/.../docker-compose.yml", false, ""},
 		{"too long", strings.Repeat("a", 4097), true, "too long"},
 		{"with null byte", "file\x00.yml", true, "dangerous pattern"},
 	}

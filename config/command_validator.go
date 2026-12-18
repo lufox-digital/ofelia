@@ -5,8 +5,10 @@ package config
 
 import (
 	"fmt"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -75,6 +77,12 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 		return fmt.Errorf("file path too long (max 4096 characters)")
 	}
 
+	// A network share or device path reaches outside the local file system
+	// (on Windows it also sends the user's credentials to the share).
+	if isRemoteOrDevicePath(path) {
+		return fmt.Errorf("file path names a network share or device: %s", path)
+	}
+
 	// Normalize path to prevent tricks. On Windows a backslash separates
 	// path elements too, so the checks below see it as a forward slash.
 	path = strings.ReplaceAll(filepath.ToSlash(path), "//", "/")
@@ -85,13 +93,14 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 			return fmt.Errorf("file path contains dangerous pattern: %s", path)
 		}
 	}
+	// Any ".." element is refused, not only "../../": "a/.././../b" climbs
+	// as well, and after a symlink ".." leaves the directory the path names.
+	if slices.Contains(strings.Split(path, "/"), "..") {
+		return fmt.Errorf("file path contains dangerous pattern: parent directory reference: %s", path)
+	}
 
-	// Check for sensitive directories
-	sensitivePrefix := []string{"/etc/", "/proc/", "/sys/", "/dev/"}
-	for _, prefix := range sensitivePrefix {
-		if strings.HasPrefix(path, prefix) {
-			return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
-		}
+	if isSensitivePath(path) {
+		return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
 	}
 
 	// Then check for valid characters
@@ -100,6 +109,19 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 	}
 
 	return nil
+}
+
+// isSensitivePath reports whether path, a slash-separated path without ".."
+// elements, lies in a system directory. Cleaning drops "." elements, so
+// "/./etc/passwd" is caught like "/etc/passwd".
+func isSensitivePath(path string) bool {
+	cleaned := pathpkg.Clean(path) + "/"
+	for _, prefix := range []string{"/etc/", "/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(path, prefix) || strings.HasPrefix(cleaned, prefix) {
+			return true
+		}
+	}
+	return isSystemSensitivePath(pathpkg.Clean(path))
 }
 
 // ValidateCommandArgs validates command arguments for safety
