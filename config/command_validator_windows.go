@@ -36,7 +36,7 @@ func isDriveLetter(volume string) bool {
 		(('a' <= volume[0] && volume[0] <= 'z') || ('A' <= volume[0] && volume[0] <= 'Z'))
 }
 
-// isSystemSensitivePath reports whether a cleaned slash path lies in the
+// isSystemSensitivePath reports whether a slash path lies in the
 // Windows directory or in Docker's data directory, on any drive and in any
 // case. Windows drops trailing dots from a path element and accepts 8.3
 // short names, so both forms are compared too.

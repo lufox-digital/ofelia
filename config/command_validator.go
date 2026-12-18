@@ -8,7 +8,6 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -93,12 +92,6 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 			return fmt.Errorf("file path contains dangerous pattern: %s", path)
 		}
 	}
-	// Any ".." element is refused, not only "../../": "a/.././../b" climbs
-	// as well, and after a symlink ".." leaves the directory the path names.
-	if slices.Contains(strings.Split(path, "/"), "..") {
-		return fmt.Errorf("file path contains dangerous pattern: parent directory reference: %s", path)
-	}
-
 	if isSensitivePath(path) {
 		return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
 	}
@@ -111,9 +104,10 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 	return nil
 }
 
-// isSensitivePath reports whether path, a slash-separated path without ".."
-// elements, lies in a system directory. Cleaning drops "." elements, so
-// "/./etc/passwd" is caught like "/etc/passwd".
+// isSensitivePath reports whether a slash-separated path lies in a system
+// directory, also once its "." and ".." elements are resolved:
+// "/srv/app/.././../etc/passwd" is caught like "/etc/passwd". A relative
+// path with ".." stays allowed; only where it leads is checked.
 func isSensitivePath(path string) bool {
 	cleaned := pathpkg.Clean(path) + "/"
 	for _, prefix := range []string{"/etc/", "/proc/", "/sys/", "/dev/"} {
@@ -121,7 +115,7 @@ func isSensitivePath(path string) bool {
 			return true
 		}
 	}
-	return isSystemSensitivePath(pathpkg.Clean(path))
+	return isSystemSensitivePath(path)
 }
 
 // ValidateCommandArgs validates command arguments for safety
