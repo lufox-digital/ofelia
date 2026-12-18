@@ -7,7 +7,6 @@ package config
 
 import (
 	"os"
-	pathpkg "path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,7 +35,7 @@ func isDriveLetter(volume string) bool {
 		(('a' <= volume[0] && volume[0] <= 'z') || ('A' <= volume[0] && volume[0] <= 'Z'))
 }
 
-// isSystemSensitivePath reports whether a slash path lies in the
+// isSystemSensitivePath reports whether a path from cleanPath lies in the
 // Windows directory or in Docker's data directory, on any drive and in any
 // case. Windows drops trailing dots from a path element and accepts 8.3
 // short names, so both forms are compared too.
@@ -76,10 +75,7 @@ func envOr(name, fallback string) string {
 // comparablePath drops the drive letter, the trailing dots of each element
 // and the case: C:/Windows./System32 becomes /windows/system32.
 func comparablePath(path string) string {
-	path = pathpkg.Clean(path)
-	if volume := filepath.VolumeName(path); isDriveLetter(volume) {
-		path = path[len(volume):]
-	}
+	path = cleanPath(path)
 	elements := strings.Split(path, "/")
 	for i, element := range elements {
 		elements[i] = strings.ToLower(strings.TrimRight(element, "."))

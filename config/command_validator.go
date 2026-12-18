@@ -92,7 +92,14 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 			return fmt.Errorf("file path contains dangerous pattern: %s", path)
 		}
 	}
-	if isSensitivePath(path) {
+	// The traversal pattern also applies once "." and ".." are resolved:
+	// ".././../etc" climbs two levels like "../../etc". One leading ".."
+	// stays allowed.
+	cleaned := cleanPath(path)
+	if strings.HasPrefix(cleaned+"/", "../../") {
+		return fmt.Errorf("file path contains dangerous pattern: %s", path)
+	}
+	if isSensitivePath(path, cleaned) {
 		return fmt.Errorf("file path attempts to access sensitive directory: %s", path)
 	}
 
@@ -104,18 +111,24 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 	return nil
 }
 
-// isSensitivePath reports whether a slash-separated path lies in a system
-// directory, also once its "." and ".." elements are resolved:
-// "/srv/app/.././../etc/passwd" is caught like "/etc/passwd". A relative
-// path with ".." stays allowed; only where it leads is checked.
-func isSensitivePath(path string) bool {
-	cleaned := pathpkg.Clean(path) + "/"
+// cleanPath resolves the "." and ".." elements of a slash path after
+// dropping its drive letter. Windows keeps ".." above a root at the root,
+// so C:/../Windows is C:/Windows and cleans to /Windows, not Windows.
+func cleanPath(path string) string {
+	return pathpkg.Clean(path[len(filepath.VolumeName(path)):])
+}
+
+// isSensitivePath reports whether a slash-separated path, or its form
+// from cleanPath, lies in a system directory: "/srv/app/.././../etc/passwd"
+// is caught like "/etc/passwd". A relative path with ".." stays allowed;
+// only where it leads is checked.
+func isSensitivePath(path, cleaned string) bool {
 	for _, prefix := range []string{"/etc/", "/proc/", "/sys/", "/dev/"} {
-		if strings.HasPrefix(path, prefix) || strings.HasPrefix(cleaned, prefix) {
+		if strings.HasPrefix(path, prefix) || strings.HasPrefix(cleaned+"/", prefix) {
 			return true
 		}
 	}
-	return isSystemSensitivePath(path)
+	return isSystemSensitivePath(cleaned)
 }
 
 // ValidateCommandArgs validates command arguments for safety
