@@ -519,6 +519,7 @@ func TestComposeProject_AddedProjectDotEnvDetected(t *testing.T) {
 	c := prepareReload(t, iniPath)
 	touchFile(t, iniPath, "[job-local \"x\"]\nschedule = @daily\ncommand = true\n[compose-project \"shop\"]\nfile = "+composePath+"\n", time.Minute)
 	require.NoError(t, c.iniConfigUpdate())
+	require.Contains(t, c.ComposeJobs, "shop.backup")
 	require.Equal(t, "0 2 * * *", c.ComposeJobs["shop.backup"].Schedule)
 	require.NoError(t, os.WriteFile(envPath, []byte("HOUR=6\n"), 0o600))
 	assert.True(t, c.composeProjectsChanged(), "a .env change of a project added at runtime must be detected")

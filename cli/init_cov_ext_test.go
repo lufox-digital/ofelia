@@ -134,8 +134,12 @@ func TestSaveConfig_WithMultipleJobTypes(t *testing.T) {
 func TestSaveConfig_InvalidPath(t *testing.T) {
 	t.Parallel()
 
+	// A regular file where a directory is needed fails on every system;
+	// "/proc/nonexistent" is creatable on Windows.
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, nil, 0o600))
 	cmd := &InitCommand{
-		Output: "/proc/nonexistent/path/config.ini", // Invalid path
+		Output: filepath.Join(notADir, "path", "config.ini"),
 		Logger: test.NewTestLogger(),
 	}
 

@@ -100,8 +100,7 @@ func TestResolveConfigFiles_UnlistableDirectory(t *testing.T) {
 	}
 	unlistable := filepath.Join(tmpDir, "b")
 	// Enterable, not listable: the file is there, the glob cannot see it.
-	require.NoError(t, os.Chmod(unlistable, 0o311))
-	t.Cleanup(func() { _ = os.Chmod(unlistable, 0o700) })
+	restrictDir(t, unlistable, true)
 
 	_, err := resolveConfigFiles(filepath.Join(tmpDir, "*", "config.ini"))
 	require.Error(t, err)
@@ -135,9 +134,6 @@ func TestResolveConfigFiles_InputClasses(t *testing.T) {
 		// No match: the pattern itself is the literal fallback.
 		"missing path":          {filepath.Join(tmpDir, "absent", "*.ini"), nil},
 		"literal prefix a file": {filepath.Join(tmpDir, "a.ini", "*.ini"), nil},
-		// ".." is not resolved away: missing does not exist, so the
-		// pattern reaches nothing even though a.ini sits beside it.
-		"dotdot after missing": {tmpDir + "/missing/../*.ini", nil},
 		// Matches, including the dangling symlink: the load fails on
 		// reading it, it is not silently skipped.
 		"dangling match":     {filepath.Join(tmpDir, "*.ini"), []string{"a.ini", "z.ini"}},
@@ -155,7 +151,19 @@ func TestResolveConfigFiles_InputClasses(t *testing.T) {
 			pattern string
 			want    []string
 		}{filepath.Join(tmpDir, "*", "config.ini"), []string{filepath.Join("link", "config.ini"), filepath.Join("sub", "config.ini")}}
+		// Windows resolves ".." in a path before it looks the path up,
+		// so missing need not exist; filepath.Glob matches the same.
+		cases["dotdot after missing"] = struct {
+			pattern string
+			want    []string
+		}{tmpDir + "/missing/../*.ini", []string{"a.ini", "z.ini"}}
 	} else {
+		// ".." is not resolved away: missing does not exist, so the
+		// pattern reaches nothing even though a.ini sits beside it.
+		cases["dotdot after missing"] = struct {
+			pattern string
+			want    []string
+		}{tmpDir + "/missing/../*.ini", nil}
 		cases["meta in directory"] = struct {
 			pattern string
 			want    []string

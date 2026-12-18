@@ -86,19 +86,18 @@ func TestBoot_ConfigInAnUnreadableDirectoryKeepsUnauthenticatedWebOff(t *testing
 		t.Skip("root reads every directory")
 	}
 	for name, tc := range map[string]struct {
-		mode    os.FileMode
-		pattern string
+		listOnly bool
+		pattern  string
 	}{
-		"literal path, directory not enterable": {0o000, "config.ini"},
-		"glob, directory not listable":          {0o311, "*.ini"},
-		"glob in a directory component":         {0o311, "../*/config.ini"},
+		"literal path, directory not enterable": {false, "config.ini"},
+		"glob, directory not listable":          {true, "*.ini"},
+		"glob in a directory component":         {true, "../*/config.ini"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "etc")
 			require.NoError(t, os.Mkdir(dir, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.ini"), []byte("[global]\nweb-auth-enabled = true\n"), 0o600))
-			require.NoError(t, os.Chmod(dir, tc.mode))
-			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			restrictDir(t, dir, tc.listOnly)
 
 			cmd, _ := bootWithWebFlag(t, filepath.Join(dir, tc.pattern), false)
 
