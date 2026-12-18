@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -23,8 +24,7 @@ func NewCommandValidator() *CommandValidator {
 	return &CommandValidator{
 		// Docker service names: alphanumeric, underscore, hyphen, dot
 		serviceNamePattern: regexp.MustCompile(`^[a-zA-Z0-9_\-\.]+$`),
-		// File paths: alphanumeric, underscore, hyphen, dot, forward slash
-		filePathPattern: regexp.MustCompile(`^[a-zA-Z0-9_\-\./]+$`),
+		filePathPattern:    regexp.MustCompile(filePathPattern),
 		// Patterns that could indicate command injection attempts
 		dangerousPatterns: []*regexp.Regexp{
 			regexp.MustCompile(`\$\(`),       // Command substitution $(...)
@@ -75,8 +75,9 @@ func (v *CommandValidator) ValidateFilePath(path string) error {
 		return fmt.Errorf("file path too long (max 4096 characters)")
 	}
 
-	// Normalize path to prevent tricks
-	path = strings.ReplaceAll(path, "//", "/")
+	// Normalize path to prevent tricks. On Windows a backslash separates
+	// path elements too, so the checks below see it as a forward slash.
+	path = strings.ReplaceAll(filepath.ToSlash(path), "//", "/")
 
 	// Check for dangerous patterns first (before character validation)
 	for _, pattern := range v.dangerousPatterns {
