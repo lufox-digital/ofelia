@@ -1,7 +1,7 @@
 # Binary selector stage — picks the correct pre-built binary for the target platform.
 # Docker automatically sets TARGETARCH and TARGETVARIANT during multi-platform builds.
 # All pre-built binaries must be in bin/ in the build context.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS binary-selector
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS binary-selector
 
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -22,7 +22,7 @@ RUN set -eux; \
 
 # Runtime base stage, shared by the default image (last stage) and the
 # compose variant.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
 # OCI Image Annotations
 # See: https://github.com/opencontainers/image-spec/blob/main/annotations.md
