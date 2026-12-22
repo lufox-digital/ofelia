@@ -17,7 +17,7 @@
   - `slack-only-on-error = true` becomes `trigger = error` in the webhook section.
   - `poll-interval = 30s` becomes `config-poll-interval = 30s` and
     `polling-fallback = 30s` in `[docker]`; with `events = false` also
-    `docker-poll-interval = 30s`.
+    `docker-poll-interval = 30s`. Keep the ones that are already set.
   - `no-poll = true` becomes `docker-poll-interval = 0` and `polling-fallback = 0`
     in `[docker]`.
   - `poll-interval = 0` and `no-poll = false` had no effect; delete them.

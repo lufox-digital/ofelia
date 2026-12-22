@@ -229,7 +229,7 @@ func TestBuildMiddlewares_IncludesWebhooks(t *testing.T) {
 	// Build middlewares with manager
 	jobConfig.buildMiddlewares(nil, manager)
 
-	// Verify middleware count increased (overlap + slack + save + mail + webhook)
+	// Verify middleware count increased (overlap + save + mail + webhook)
 	// The job should have at least one middleware from the webhook
 	middlewareCount := len(jobConfig.ExecJob.Middlewares())
 	if middlewareCount < 1 {

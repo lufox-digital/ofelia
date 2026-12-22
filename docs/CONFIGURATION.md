@@ -1393,7 +1393,7 @@ When enabled, strict validation provides:
 |---------|-----------------------|-------------|
 | `slack-webhook` | `[global]`, job sections, container labels | A `[webhook "name"]` section with `preset = slack`, named in `webhook-webhooks` (`[global]`) or `webhooks` (job) |
 | `slack-only-on-error` | `[global]`, job sections, container labels | `trigger = error` for `true`, `trigger = always` for `false` or unset, in the `[webhook "name"]` section |
-| `poll-interval`, not `0` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval` |
+| `poll-interval`, not `0` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval`; each only if it is not already set |
 | `poll-interval = 0` | `[docker]` | None: it had no effect, delete it |
 | `no-poll = true` | `[docker]` | `docker-poll-interval = 0` and `polling-fallback = 0` |
 | `no-poll = false` | `[docker]` | None: it had no effect, delete it |
@@ -1426,6 +1426,12 @@ docker-poll-interval = 30s
 docker-poll-interval = 0
 polling-fallback = 0
 ```
+
+Keep a replacement that is already set: `poll-interval` never changed a
+`docker-poll-interval` other than `0`, or a `config-poll-interval` or `polling-fallback`
+other than the default `10s`. If the file sets both `poll-interval` and `no-poll = true`,
+`no-poll` wins for `polling-fallback` and `docker-poll-interval`: set both to `0`, and only
+`config-poll-interval` to the value of `poll-interval`.
 
 [Migration from slack-webhook](./webhooks.md#migration-from-slack-webhook) has the
 Slack settings and what differs between the two.

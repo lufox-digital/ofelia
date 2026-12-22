@@ -1739,10 +1739,6 @@ func TestParseHistoryFiles_PathOutsideSaveFolder(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// slack.go - NewRequestWithContext error (line 106)
-// Nearly impossible to trigger because url.Parse + String() produces valid URLs
-// and http.MethodPost is valid. Skip this branch.
-
 // sanitize.go - absolute path after sanitization
 // The replacer converts / to _, so the path can't be absolute after replacement.
 // This is dead code on Linux but may be relevant on Windows.
