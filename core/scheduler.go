@@ -1230,10 +1230,11 @@ const unknownJobName = "unknown"
 
 // Workflow status constants returned by workflowStatus.
 const (
-	workflowStatusSuccess = "success"
-	workflowStatusFailure = "failure"
-	workflowStatusSkipped = "skipped"
-	workflowStatusMixed   = "mixed"
+	workflowStatusSuccess  = "success"
+	workflowStatusFailure  = "failure"
+	workflowStatusSkipped  = "skipped"
+	workflowStatusMixed    = "mixed"
+	workflowStatusCanceled = "canceled"
 )
 
 // recordWorkflowMetrics extracts job names from cron entries and records
@@ -1264,8 +1265,9 @@ func recordWorkflowMetrics(
 }
 
 // workflowStatus computes an aggregate status string from the per-job results map.
-// Returns "success" if all jobs succeeded, "failure" if any failed, "skipped" if
-// all non-pending results are skipped, or "mixed" for other combinations.
+// Returns "failure" if any job failed, otherwise "canceled" if a scheduler stop
+// interrupted any job, "success" if all jobs succeeded, "skipped" if all
+// non-pending results are skipped, or "mixed" for other combinations.
 // An empty or nil map returns "success" (vacuously true).
 func workflowStatus(results map[cron.EntryID]cron.JobResult) string {
 	if len(results) == 0 {
@@ -1275,6 +1277,7 @@ func workflowStatus(results map[cron.EntryID]cron.JobResult) string {
 	hasFailure := false
 	hasSuccess := false
 	hasSkipped := false
+	hasCanceled := false
 
 	for _, r := range results {
 		switch r {
@@ -1284,6 +1287,8 @@ func workflowStatus(results map[cron.EntryID]cron.JobResult) string {
 			hasSuccess = true
 		case cron.ResultSkipped:
 			hasSkipped = true
+		case cron.ResultCanceled:
+			hasCanceled = true
 		case cron.ResultPending:
 			// Pending jobs are not terminal; should not appear in
 			// OnWorkflowComplete results, but handle gracefully.
@@ -1293,6 +1298,8 @@ func workflowStatus(results map[cron.EntryID]cron.JobResult) string {
 	switch {
 	case hasFailure:
 		return workflowStatusFailure
+	case hasCanceled:
+		return workflowStatusCanceled
 	case hasSuccess && !hasSkipped:
 		return workflowStatusSuccess
 	case hasSkipped && !hasSuccess:

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	msgInvalidScheduleFmt = "Invalid schedule \"%s\": %v"
+	msgInvalidScheduleFmt = "Invalid schedule: %v" // the parse error quotes the schedule
 	hintScheduleExamples  = "Examples: @daily, @every 1h, 0 2 * * *, */15 * * * *"
 	hintScheduleTest      = "Test schedule: https://crontab.guru"
 )
@@ -461,7 +461,7 @@ func (c *DoctorCommand) checkSchedules(report *DoctorReport) {
 				Category: categoryJobSchedules,
 				Name:     fmt.Sprintf("%s \"%s\"", j.kind, j.name),
 				Status:   statusFail,
-				Message:  fmt.Sprintf(msgInvalidScheduleFmt, j.schedule, err),
+				Message:  fmt.Sprintf(msgInvalidScheduleFmt, err),
 				Hints: []string{
 					hintScheduleExamples,
 					hintScheduleTest,
@@ -546,15 +546,12 @@ func (c *DoctorCommand) checkDockerImages(report *DoctorReport) {
 	}
 }
 
-// validateCronSchedule validates a cron schedule expression using go-cron's ValidateSpec API.
-// This provides cleaner validation with proper handling of all cron formats including descriptors,
-// @every intervals, month/day names, wraparound ranges, and standard cron expressions.
+// validateCronSchedule parses schedule with the parser the scheduler uses
+// (cron.FullParser in core/scheduler.go), so doctor accepts exactly the
+// schedules a job can run with. The hash key stands in for the job name an H
+// expression is evaluated with. The error quotes the schedule.
 func validateCronSchedule(schedule string) error {
-	parseOpts := cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor
-	if err := cron.ValidateSpec(schedule, parseOpts); err != nil {
-		return fmt.Errorf("invalid cron schedule %q: %w", schedule, err)
-	}
-	return nil
+	return cron.ValidateSpecWith(schedule, cron.FullParser().WithHashKey("validate")) //nolint:wrapcheck // the caller adds the context
 }
 
 // outputJSON outputs results as JSON
