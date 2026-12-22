@@ -142,7 +142,7 @@ docker exec ofelia id
    # docker-compose.yml
    services:
      ofelia:
-       image: ghcr.io/netresearch/ofelia:latest
+       image: ghcr.io/lufox-digital/ofelia:latest
        userns_mode: "host"  # Bypass namespace remapping
        volumes:
          - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -189,7 +189,7 @@ SDK provider failed to connect to Docker: pinging docker: Cannot connect to the 
 
 The error names the configured `DOCKER_HOST`, but the connection never actually reaches it.
 
-**Affected Versions**: v0.12.0 – v0.24.0 (fixed in v0.24.1+).
+**Affected Versions**: v0.12.0 – v0.24.0 (fixed in v0.25.0).
 
 **Affected Configurations**:
 
@@ -202,7 +202,7 @@ The custom HTTP transport built inside the Docker SDK adapter chose its dialer f
 
 **Solutions**:
 
-1. **Upgrade to v0.24.1+** (recommended).
+1. **Upgrade to v0.25.0 or later** (recommended).
 2. **Workaround for older versions**: bind-mount `/var/run/docker.sock` directly into the container instead of using a TCP socket proxy. This loses the proxy's security restrictions.
 
 **Working example after the fix** (Docker Compose with `tecnativa/docker-socket-proxy`):
@@ -210,7 +210,7 @@ The custom HTTP transport built inside the Docker SDK adapter chose its dialer f
 ```yaml
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:0.24.1
+    image: ghcr.io/lufox-digital/ofelia:latest
     environment:
       DOCKER_HOST: tcp://ofelia-socket-proxy:2375
     networks: [ofelia-socket-proxy]
@@ -266,7 +266,7 @@ The regular HTTP path doesn't consult `cli.tlsConfig()` and is unaffected — wh
 **Solutions**:
 
 1. **Upgrade to v0.25.1+** (recommended). The fix sets `*http.Transport.TLSNextProto` to a non-nil empty map on the non-TLS apply paths — the documented stdlib opt-out for HTTP/2 auto-config — which keeps `TLSClientConfig` nil so the SDK's hijack dialer correctly falls to `net.Dial("tcp", …)`.
-2. **No clean workaround for v0.25.0**. Switching to `unix://` (bind-mounting the socket directly) sidesteps the bug but defeats the security purpose of running a socket proxy. Operators who must stay on v0.25.0 should disable `run_exec` jobs or pin to v0.24.1 until the upgrade is feasible.
+2. **No clean workaround for v0.25.0**. Switching to `unix://` (bind-mounting the socket directly) sidesteps the bug but defeats the security purpose of running a socket proxy. Operators who must stay on v0.25.0 should disable `run_exec` jobs until the upgrade is feasible.
 
 **References**:
 - Issue: [#668](https://github.com/lufox-digital/ofelia/issues/668)
@@ -345,7 +345,7 @@ See [#609](https://github.com/lufox-digital/ofelia/issues/609).
 Set the `DOCKER_HOST` environment variable (or the `--docker-host` flag)
 to a value using one of the supported schemes above.
 
-### TLS Handshake / Cert Path Errors (v0.24.1+)
+### TLS Handshake / Cert Path Errors (v0.25.0+)
 
 **Symptoms**:
 
@@ -361,7 +361,7 @@ SDK provider failed to connect to Docker: pinging docker: ... x509: certificate 
 
 **Affected**: `DOCKER_HOST=https://...` or `DOCKER_HOST=tcp+tls://...` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH=...` set.
 
-**Root Cause** (pre-v0.24.1): Ofelia's custom HTTP client overwrote the SDK's TLS-configured transport, silently dialing without the configured client cert and pinned CA. Operators believing they had mTLS were getting unauthenticated connections. Fixed in v0.24.1 — Ofelia now reads `DOCKER_CERT_PATH` / `DOCKER_TLS_VERIFY` directly and applies the cert material to the transport.
+**Root Cause** (before v0.25.0): Ofelia's custom HTTP client overwrote the SDK's TLS-configured transport, silently dialing without the configured client cert and pinned CA. Operators believing they had mTLS were getting unauthenticated connections. Fixed in v0.25.0 — Ofelia now reads `DOCKER_CERT_PATH` / `DOCKER_TLS_VERIFY` directly and applies the cert material to the transport.
 
 **Resolution checklist**:
 
@@ -787,7 +787,7 @@ services:
 ```yaml
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
