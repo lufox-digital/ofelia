@@ -134,7 +134,7 @@ func TestValidateCronSchedule(t *testing.T) {
 		{"invalid descriptor", "@invalid", true},
 		{"invalid @every", "@every invalid", true}, // Should fail - invalid duration
 		{"invalid cron - too few fields", "* * *", true},
-		{"invalid cron - too many fields", "* * * * * * *", true},
+		{"invalid cron - too many fields", "* * * * * * * *", true},
 		{"invalid cron - bad range", "60 * * * *", true},
 		{"empty schedule", "", true},
 		{"random text", "not a schedule", true},

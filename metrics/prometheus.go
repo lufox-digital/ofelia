@@ -323,8 +323,8 @@ func (mc *Collector) InitDefaultMetrics() {
 	mc.RegisterCounter("ofelia_cron_jobs_scheduled_total", "Total cron job scheduling events")
 
 	// Workflow completion metrics (from go-cron ObservabilityHooks)
-	mc.RegisterCounter("ofelia_workflow_completions_total", "Total workflow completions")
-	mc.RegisterCounter("ofelia_workflow_job_results_total", "Total workflow job results")
+	mc.RegisterCounter("ofelia_workflow_completions_total", "Total workflow completions, including workflows a scheduler stop canceled")
+	mc.RegisterCounter("ofelia_workflow_job_results_total", "Total workflow job results, including jobs a scheduler stop canceled")
 
 	// Set initial values
 	mc.SetGauge("ofelia_up", 1)

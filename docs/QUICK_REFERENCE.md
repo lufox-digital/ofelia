@@ -80,6 +80,7 @@ export OFELIA_PPROF_ADDRESS=127.0.0.1:8080
 0 12 15W * *               # Nearest weekday to 15th at noon
 0 12 * * FRI#3             # 3rd Friday of every month at noon
 0 12 * * FRI#L             # Last Friday of every month at noon
+0 12 * * FRIL              # Same as FRI#L (also 5L; 0 and 7 are Sunday)
 
 # Descriptors
 @yearly                    # 0 0 1 1 *
