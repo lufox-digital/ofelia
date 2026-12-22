@@ -103,6 +103,51 @@ func TestShouldNotify_SuccessEndsCooldownOnEveryChannel(t *testing.T) {
 	}
 }
 
+// lockedJob has settings that a reload changes under its lock.
+type lockedJob struct {
+	TestJob
+	held           bool
+	reads, without int
+}
+
+func (j *lockedJob) RLock()   { j.held = true }
+func (j *lockedJob) RUnlock() { j.held = false }
+
+func (j *lockedJob) MarshalJSON() ([]byte, error) {
+	j.reads++
+	if !j.held {
+		j.without++
+	}
+	return []byte("{}"), nil
+}
+
+// The save file and the mail attachment contain the job; it is read under its
+// lock when it has one.
+func TestSaveAndMail_EncodeTheJobUnderItsLock(t *testing.T) {
+	t.Parallel()
+	f := setupMailTest(t)
+	go func() { <-f.fromCh; <-f.dataCh }()
+	for name, m := range map[string]core.Middleware{
+		"save": NewSave(&SaveConfig{SaveFolder: t.TempDir()}),
+		"mail": NewMail(&MailConfig{
+			SMTPHost: f.smtpdHost, SMTPPort: f.smtpdPort, SMTPTLSPolicy: SMTPTLSPolicyNone,
+			EmailTo: "a@example.com", EmailFrom: "b@example.com",
+		}),
+	} {
+		job := &lockedJob{}
+		job.Name = "job"
+		e, err := core.NewExecution()
+		require.NoError(t, err)
+		ctx := core.NewContext(core.NewScheduler(newDiscardLogger()), job, e)
+		ctx.Start()
+		ctx.Stop(errors.New("exit 1"))
+		_ = m.Run(ctx)
+		assert.Positive(t, job.reads, name)
+		assert.Zero(t, job.without, name)
+		assert.False(t, job.held, name)
+	}
+}
+
 // A mail that was not sent does not count for the cooldown, as for a webhook.
 func TestMail_FailedDeliveryIsNotCounted(t *testing.T) {
 	t.Parallel()

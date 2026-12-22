@@ -697,7 +697,7 @@ func (c *Config) InitializeApp() error {
 	c.mergeJobsFromDockerContainers()
 
 	// Initialize webhook manager after all sources (INI + labels) are collected
-	if c.WebhookConfigs != nil && len(c.WebhookConfigs.Webhooks) > 0 {
+	if c.WebhookConfigs.inUse() {
 		if err := c.initWebhookManager(); err != nil {
 			return fmt.Errorf("initialize webhook manager: %w", err)
 		}
@@ -757,10 +757,10 @@ func (c *Config) initWebhookManager() error {
 // loader) picks up new values from the embedded WebhookGlobalConfig. The data
 // store itself is already live thanks to the c.WebhookConfigs.Global pointer
 // alias set up in NewConfig() (#620). A daemon that started without a webhook
-// gets its manager here when a reload adds the first one; without any webhook
-// there is nothing to do.
+// gets its manager here when a reload adds the first one; without any webhook,
+// defined or named in webhook-webhooks, there is nothing to do.
 func (c *Config) refreshWebhookManager() {
-	if c.WebhookConfigs == nil || (c.WebhookConfigs.Manager == nil && len(c.WebhookConfigs.Webhooks) == 0) {
+	if c.getWebhookManager() == nil && !c.WebhookConfigs.inUse() {
 		return
 	}
 	if err := c.initWebhookManager(); err != nil {
@@ -1280,6 +1280,7 @@ func (c *Config) buildSchedulerMiddlewares(sh *core.Scheduler) {
 // individual *middlewares.Webhook instances would lose every webhook past
 // the first. A webhook that cannot be resolved (unknown name, preset load,
 // missing required variable) is logged and left out; the others are attached.
+// Without a manager no webhook is defined, and every name is unknown.
 //
 // jobName is used only in the error log so operators can locate the offending
 // job from a multi-job daemon.
@@ -1292,10 +1293,12 @@ func attachJobWebhookMiddlewares(
 	perJobNames []string,
 	use func(...core.Middleware),
 ) {
+	names := perJobNames
 	if wm == nil {
-		return
+		wm = &middlewares.WebhookManager{}
+	} else {
+		names = unionWebhookNames(wm.GlobalWebhookNames(), perJobNames)
 	}
-	names := unionWebhookNames(wm.GlobalWebhookNames(), perJobNames)
 	if len(names) == 0 {
 		return
 	}
@@ -1363,7 +1366,7 @@ func unionWebhookNames(global, perJob []string) []string {
 type jobConfig interface {
 	core.Job
 	buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware)
-	webhookSetting() *string
+	webhookConfig() *JobWebhookConfig
 	Hash() (string, error)
 	GetJobSource() JobSource
 	SetJobSource(JobSource)
@@ -1496,11 +1499,13 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 // hash does not cover them: a new value needs another middleware chain, not
 // another registration.
 func (c *Config) takeOverWebhooks(oldJob, newJob jobConfig) {
-	old, parsed := oldJob.webhookSetting(), *newJob.webhookSetting()
-	if *old == parsed {
+	old, parsed := oldJob.webhookConfig(), newJob.webhookConfig()
+	if old.Webhooks == parsed.Webhooks {
 		return
 	}
-	*old = parsed
+	old.mu.Lock()
+	old.Webhooks = parsed.Webhooks
+	old.mu.Unlock()
 	c.rebuildMiddlewares(oldJob)
 }
 

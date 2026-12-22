@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -313,4 +315,92 @@ func TestInitNotificationDedup_CleansUpExpiredEntries(t *testing.T) {
 			cfg.stopDedupCleanup()
 		}
 	})
+}
+
+// A mail that cannot be delivered does not start the cooldown, also with
+// everything else a job with a cooldown carries: each failure is tried again.
+func TestNotificationCooldown_UndeliveredMailIsTriedAgain(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	var attempts atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			attempts.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	cfg, _ := bootConfig(t, "[global]\nnotification-cooldown = 1h\n"+iniJob("ini", failingCommand)+
+		fmt.Sprintf("smtp-host = 127.0.0.1\nsmtp-port = %d\nemail-to = a@example.com\nemail-from = b@example.com\n",
+			ln.Addr().(*net.TCPAddr).Port))
+	for want := range int32(3) {
+		runRegistered(t, cfg, "ini")
+		assert.Equal(t, want+1, attempts.Load())
+	}
+}
+
+// A run that ends while a reload changes the webhooks of its job writes the
+// job to the save folder; go test -race reports an unlocked access.
+func TestWebhookReload_DoesNotRaceWithSave(t *testing.T) {
+	r := newWebhookReceiver(t)
+	base := "[global]\nsave-folder = " + t.TempDir() + "\n" + r.section("a", "a", "skipped") + iniJob("ini", failingCommand)
+	cfg, reload := bootConfig(t, base)
+	reloaded := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-reloaded:
+				return
+			default:
+				runRegistered(t, cfg, "ini")
+			}
+		}
+	})
+	for i := range 20 {
+		if i%2 == 0 {
+			reload(base + "webhooks = a\n")
+		} else {
+			reload(base)
+		}
+	}
+	close(reloaded)
+	wg.Wait()
+}
+
+// A webhook name without any webhook definition is reported like an unknown
+// name among defined webhooks, at boot and on reload.
+func TestWebhookNamedButNoneDefined_IsLogged(t *testing.T) {
+	job := iniJob("ini", succeedingCommand)
+	for name, body := range map[string]string{
+		"job":    job + "webhooks = missing\n",
+		"global": "[global]\nwebhook-webhooks = missing\n" + job,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError}))
+			requireLogged := func(when string) {
+				t.Helper()
+				assert.Contains(t, logged.String(), "webhook middleware attach failed", when)
+				assert.Contains(t, logged.String(), "job=ini webhook=missing", when)
+				logged.Reset()
+			}
+
+			cfg, reload := bootConfig(t, job)
+			cfg.logger = logger
+			reload(job)
+			require.Empty(t, logged.String(), "nothing is named")
+			reload(body)
+			requireLogged("reload")
+
+			booted, err := BuildFromString(body, logger)
+			require.NoError(t, err)
+			require.NoError(t, booted.InitializeApp())
+			requireLogged("boot")
+		})
+	}
 }

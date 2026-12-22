@@ -14,7 +14,7 @@
   jobs whose own section had not changed. A changed `webhooks` value of a job was
   ignored as well; it now applies without restarting the job.
 - **One invalid webhook no longer disables the others of a job.** It is logged and
-  left out.
+  left out. A webhook name is now also reported when no webhook is defined at all.
 - **A reload of the INI file keeps the globals from container labels**, such as
   `ofelia.webhook-webhooks`. They were lost until the next container event.
 - **The URL of a webhook no longer appears in the log** when a delivery fails or, at

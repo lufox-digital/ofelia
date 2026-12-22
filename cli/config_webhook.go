@@ -64,6 +64,12 @@ func NewWebhookConfigs() *WebhookConfigs {
 	}
 }
 
+// inUse reports whether a webhook is defined or named for every job. A name
+// without a definition needs the manager too, which reports it for each job.
+func (wc *WebhookConfigs) inUse() bool {
+	return wc != nil && (len(wc.Webhooks) > 0 || len(middlewares.ParseWebhookNames(wc.Global.Webhooks)) > 0)
+}
+
 // InitManager initializes the webhook manager with the parsed
 // configurations. Called on first init and on every reload (Docker
 // label sync, INI live-reload). The new manager adopts the prior
@@ -204,15 +210,24 @@ func applyWebhookINIInts(section *ini.Section, config *middlewares.WebhookConfig
 type JobWebhookConfig struct {
 	// Webhooks is a comma-separated list of webhook names for this job
 	Webhooks string `gcfg:"webhooks" mapstructure:"webhooks"`
+	// mu guards Webhooks of a registered job: a reload changes it while a run
+	// that ends may encode the job.
+	mu sync.RWMutex
 }
+
+// RLock takes the read lock of the job's webhooks, for encoding the job.
+func (c *JobWebhookConfig) RLock() { c.mu.RLock() }
+
+// RUnlock releases the read lock RLock took.
+func (c *JobWebhookConfig) RUnlock() { c.mu.RUnlock() }
 
 // GetWebhookNames returns the list of webhook names for a job
 func (c *JobWebhookConfig) GetWebhookNames() []string {
 	return middlewares.ParseWebhookNames(c.Webhooks)
 }
 
-// webhookSetting gives code for all job types access to the webhooks value.
-func (c *JobWebhookConfig) webhookSetting() *string { return &c.Webhooks }
+// webhookConfig gives code for all job types access to the webhooks setting.
+func (c *JobWebhookConfig) webhookConfig() *JobWebhookConfig { return c }
 
 // syncWebhookConfigs detects changes in label-defined webhooks and re-initializes
 // the webhook manager if needed (called during container update events).

@@ -6,7 +6,6 @@ package middlewares
 import (
 	"bytes"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -233,12 +232,7 @@ func (m *Mail) sendMail(ctx *core.Context) error {
 	}
 
 	msg.Attach(base+".stderr.json", mail.SetCopyFunc(func(w io.Writer) error {
-		js, _ := json.MarshalIndent(map[string]any{
-			notificationVarJob:       ctx.Job,
-			notificationVarExecution: ctx.Execution,
-		}, "", "  ")
-
-		if _, err := w.Write(js); err != nil {
+		if _, err := w.Write(encodeRun(ctx)); err != nil {
 			return fmt.Errorf("write json attachment: %w", err)
 		}
 		return nil
