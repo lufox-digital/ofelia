@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -101,6 +102,107 @@ func TestShouldNotify_SuccessEndsCooldownOnEveryChannel(t *testing.T) {
 			assert.Zero(t, dedup.Len())
 		})
 	}
+}
+
+// endedRun returns a run of the job "job" that ended with result.
+func endedRun(t *testing.T, result error) *core.Context {
+	t.Helper()
+	job := &TestJob{}
+	job.Name = "job"
+	e, err := core.NewExecution()
+	require.NoError(t, err)
+	ctx := core.NewContext(core.NewScheduler(newDiscardLogger()), job, e)
+	ctx.Start()
+	ctx.Stop(result)
+	return ctx
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A delivery that fails after its cooldown has passed leaves the cooldown that
+// a later delivery of the same failure started.
+func TestFailedDelivery_KeepsTheCooldownOfALaterOne(t *testing.T) {
+	// Not parallel: reads the global security config
+	errRun := errors.New("exit 1")
+	const cooldown = 50 * time.Millisecond
+
+	check := func(t *testing.T, dedup *NotificationDedup, slow, later core.Middleware, started, fail chan struct{}) {
+		t.Helper()
+		first, second := endedRun(t, errRun), endedRun(t, errRun)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = slow.Run(first)
+		}()
+		<-started
+		time.Sleep(2 * cooldown)
+		_ = later.Run(second)
+		close(fail)
+		<-done
+		assert.Equal(t, 1, dedup.Len())
+	}
+
+	t.Run("webhook", func(t *testing.T) {
+		dedup := NewNotificationDedup(cooldown)
+		started, fail := make(chan struct{}), make(chan struct{})
+		hook := func(send roundTripFunc) core.Middleware {
+			return &Webhook{
+				Config: &WebhookConfig{Name: "a", URL: "http://127.0.0.1/", Trigger: TriggerError, Timeout: time.Minute, Dedup: dedup},
+				Preset: &Preset{Name: "test", Method: http.MethodPost, Body: "{}"},
+				Client: &http.Client{Transport: send},
+			}
+		}
+		slow := hook(func(*http.Request) (*http.Response, error) {
+			close(started)
+			<-fail
+			return nil, errors.New("connection reset")
+		})
+		later := hook(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})
+		check(t, dedup, slow, later, started, fail)
+	})
+
+	t.Run("mail", func(t *testing.T) {
+		dedup := NewNotificationDedup(cooldown)
+		started, fail := make(chan struct{}), make(chan struct{})
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer ln.Close()
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			close(started)
+			<-fail
+			_ = conn.Close()
+		}()
+		f := setupMailTest(t)
+		go func() { <-f.fromCh; <-f.dataCh }()
+		mail := func(port int) core.Middleware {
+			return &Mail{MailConfig: MailConfig{
+				SMTPHost: "127.0.0.1", SMTPPort: port, SMTPTLSPolicy: SMTPTLSPolicyNone,
+				EmailTo: "a@example.com", EmailFrom: "b@example.com", Dedup: dedup,
+			}}
+		}
+		check(t, dedup, mail(ln.Addr().(*net.TCPAddr).Port), mail(f.smtpdPort), started, fail)
+	})
+}
+
+// The webhooks of a successful run are sent one after the other. A failure
+// that another run reports meanwhile keeps its cooldown.
+func TestSuccess_KeepsTheCooldownOfALaterFailure(t *testing.T) {
+	t.Parallel()
+	dedup := NewNotificationDedup(time.Hour)
+	success := endedRun(t, nil)
+	time.Sleep(20 * time.Millisecond)
+	require.True(t, dedup.ShouldNotify(endedRun(t, errors.New("exit 1"))))
+	hook := &Webhook{Config: &WebhookConfig{Name: "a", Trigger: TriggerError, Dedup: dedup}}
+	_ = hook.Run(success)
+	assert.Equal(t, 1, dedup.Len())
 }
 
 // lockedJob has settings that a reload changes under its lock.

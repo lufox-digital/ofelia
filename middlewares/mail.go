@@ -206,12 +206,13 @@ func (m *Mail) Run(ctx *core.Context) error {
 		return err
 	}
 	// Check deduplication - suppress duplicate error notifications
-	if m.Dedup != nil && ctx.Execution.Failed && !m.Dedup.ShouldNotify(ctx) {
+	reserved, ok := m.Dedup.reserve("", ctx)
+	if !ok {
 		ctx.Logger.Debug("Mail notification suppressed (duplicate within cooldown)")
 		return err
 	}
 	if mailErr := m.sendMail(ctx); mailErr != nil {
-		m.Dedup.release("", ctx)
+		m.Dedup.release("", ctx, reserved)
 		ctx.Logger.Error(fmt.Sprintf("Mail error: %q", mailErr))
 	}
 	return err

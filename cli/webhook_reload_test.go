@@ -164,27 +164,22 @@ func TestWebhookReload_DoesNotRaceWithJobList(t *testing.T) {
 	base := r.section("a", "a", "error") + iniJob("ini", failingCommand)
 	cfg, reload := bootConfig(t, base)
 	c := daemonFor(t, cfg)
-	reloaded := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-reloaded:
-				return
-			default:
-				request(c, http.MethodGet, "/api/jobs", "")
-			}
-		}
-	})
+	// Three requests per reload stay below the limit of 100 per minute, above
+	// which a request does not reach the jobs.
 	for i := range 20 {
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for range 3 {
+				assert.Equal(t, http.StatusOK, request(c, http.MethodGet, "/api/jobs", "").Code)
+			}
+		})
 		if i%2 == 0 {
 			reload(base + "webhooks = a\n")
 		} else {
 			reload(base)
 		}
+		wg.Wait()
 	}
-	close(reloaded)
-	wg.Wait()
 }
 
 // A configured job that gets its name back carries the current webhooks, not

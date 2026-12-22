@@ -270,9 +270,10 @@ the same error of the same job again until the cooldown has passed. Each webhook
 cooldown of its own, and runs without an error are always reported to a webhook whose
 `trigger` includes them.
 
-The cooldown of a job ends early when a run succeeds: the next failure is reported again,
-whatever the `trigger`, and also by mail. A skipped run does not end it. A failure that no
-retry could deliver does not start a cooldown.
+The cooldown of a job ends early when a run succeeds, whatever the `trigger` of the webhook:
+the next failure is reported again by mail and by each webhook whose `trigger` includes
+failures. A skipped run does not end the cooldown. A failure that no retry could deliver
+does not start one.
 
 ### Global Settings
 

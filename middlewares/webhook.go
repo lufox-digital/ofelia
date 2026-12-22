@@ -208,14 +208,15 @@ func (w *Webhook) Run(ctx *core.Context) error {
 
 	// Check deduplication - suppress duplicate error notifications
 	channel := "webhook:" + w.Config.Name
-	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.shouldNotifyOn(channel, ctx) {
+	reserved, ok := w.Config.Dedup.reserve(channel, ctx)
+	if !ok {
 		ctx.Logger.Debug(fmt.Sprintf("Webhook %q notification suppressed (duplicate within cooldown)", w.Config.Name))
 		return err
 	}
 
 	// Send webhook with retry logic
 	if webhookErr := w.sendWithRetry(ctx); webhookErr != nil {
-		w.Config.Dedup.release(channel, ctx)
+		w.Config.Dedup.release(channel, ctx, reserved)
 		ctx.Logger.Error("Webhook error", "webhook", w.Config.Name, "error", webhookErr)
 	}
 
