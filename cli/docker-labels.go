@@ -39,10 +39,6 @@ var globalLabelAllowList = map[string]bool{
 	"notification-cooldown":    true,
 	"enable-strict-validation": true,
 
-	// Slack notifications
-	DeprecatedSlackWebhook: true,
-	"slack-only-on-error":  true,
-
 	// Email notifications
 	"smtp-host":            true,
 	"smtp-port":            true,
@@ -447,7 +443,7 @@ func (c *Config) processContainerLabel(m *dockerLabelJobMaps, cs *containerScan,
 	}
 	if len(parts) < 4 {
 		if cs.isService {
-			c.filterGlobalLabelKey(parts[1], jobParamValue, cs.name, m.globalConfigs)
+			c.filterGlobalLabelKey(k, parts[1], jobParamValue, cs.name, m.globalConfigs)
 		}
 		return
 	}
@@ -474,7 +470,7 @@ func (c *Config) processContainerLabel(m *dockerLabelJobMaps, cs *containerScan,
 		scopedName = getJobPrefix(cs.labels, cs.name, c.Global.JobExecLabelScope) + "." + jobName
 	}
 
-	if !canRunJobOnContainer(jobType, jobName, cs.name, cs.running, cs.isService, c.logger) {
+	if !canRunJobOnContainer(jobType, jobName, cs.name, cs.running, cs.isService, c.logger) || c.noteRemovedLabel(cs.name, k, jobParam) {
 		return
 	}
 
@@ -518,8 +514,12 @@ func mergeJobMaps[K comparable, V any](left map[K]V, right map[K]V, useRightIfEx
 }
 
 // filterGlobalLabelKey checks if a global config key from a Docker label is in the allow-list.
-// Allowed keys are added to globalConfigs; blocked keys emit a security warning.
-func (c *Config) filterGlobalLabelKey(key, value, containerName string, globalConfigs map[string]any) {
+// Allowed keys are added to globalConfigs, removed options are recorded with the
+// full label, and blocked keys emit a security warning.
+func (c *Config) filterGlobalLabelKey(label, key, value, containerName string, globalConfigs map[string]any) {
+	if c.noteRemovedLabel(containerName, label, key) {
+		return
+	}
 	if globalLabelAllowList[key] {
 		globalConfigs[key] = value
 		return

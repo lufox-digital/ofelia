@@ -46,9 +46,9 @@ func (c *Config) assembleJob(name string, j jobConfig) error {
 	default:
 		panic(fmt.Sprintf("assembleJob: unknown job config type %T", j))
 	}
-	slack, mail, save := j.notificationConfigs()
-	c.mergeNotificationDefaults(slack, mail, save)
-	c.injectDedup(slack, mail)
+	mail, save := j.notificationConfigs()
+	c.mergeNotificationDefaults(mail, save)
+	c.injectDedup(mail)
 	if v, ok := j.(validatable); ok {
 		if err := v.Validate(); err != nil {
 			return fmt.Errorf("invalid job configuration: %w", err)
@@ -72,28 +72,28 @@ func assembleAs[J jobConfig](c *Config) func(string, J) error {
 	return func(name string, j J) error { return c.assembleJob(name, j) }
 }
 
-// notificationConfigs returns the job's own Slack, mail and save settings,
+// notificationConfigs returns the job's own mail and save settings,
 // the fields that inherit from [global] when the job leaves them empty.
-func (c *ExecJobConfig) notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.SlackConfig, &c.MailConfig, &c.SaveConfig
+func (c *ExecJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
+	return &c.MailConfig, &c.SaveConfig
 }
 
 // notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *RunJobConfig) notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.SlackConfig, &c.MailConfig, &c.SaveConfig
+func (c *RunJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
+	return &c.MailConfig, &c.SaveConfig
 }
 
 // notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *RunServiceConfig) notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.SlackConfig, &c.MailConfig, &c.SaveConfig
+func (c *RunServiceConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
+	return &c.MailConfig, &c.SaveConfig
 }
 
 // notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *LocalJobConfig) notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.SlackConfig, &c.MailConfig, &c.SaveConfig
+func (c *LocalJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
+	return &c.MailConfig, &c.SaveConfig
 }
 
 // notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *ComposeJobConfig) notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.SlackConfig, &c.MailConfig, &c.SaveConfig
+func (c *ComposeJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
+	return &c.MailConfig, &c.SaveConfig
 }

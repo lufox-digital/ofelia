@@ -352,7 +352,7 @@ type OverlapGuard interface {
 // non-empty key per instance — typically the operator-supplied name from
 // configuration. Returning "" or not implementing Key() at all falls back
 // to the legacy reflect.TypeOf(m).String() dedup, preserving the
-// 1-per-type semantics of Slack, Mail, Save, Overlap, and the
+// 1-per-type semantics of Mail, Save, Overlap, and the
 // WebhookMiddleware composite from PR #671.
 //
 // Why opt-in via type assertion (no interface contract change): adding

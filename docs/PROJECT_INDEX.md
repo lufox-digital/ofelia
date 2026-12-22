@@ -23,7 +23,7 @@ ofelia/
 ├── 📊 metrics/            # Prometheus metrics collection
 ├── 📝 logging/            # Structured logging system
 ├── ✅ config/             # Configuration validation and sanitization
-├── 🔌 middlewares/        # Job execution middlewares (mail, slack, etc.)
+├── 🔌 middlewares/        # Job execution middlewares (mail, webhook, etc.)
 ├── 🧪 test/               # Test utilities and helpers
 ├── 📚 docs/               # Documentation
 ├── 🎨 static/             # Web UI static assets
@@ -70,7 +70,7 @@ ofelia/
 ### 5. Middlewares (`middlewares/`)
 
 - **[Mail](../middlewares/mail.go)**: Email notifications
-- **[Slack](../middlewares/slack.go)**: Slack integration
+- **[Webhook](../middlewares/webhook.go)**: Webhook notifications (Slack and others)
 - **[Save](../middlewares/save.go)**: Output persistence
 - **[Overlap](../middlewares/overlap.go)**: Overlap prevention
 - **[Sanitize](../middlewares/sanitize.go)**: Output sanitization

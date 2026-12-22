@@ -74,16 +74,14 @@ No Docker required - runs commands directly on the host system.
 - **Job types** for running commands in running containers, new containers,
   on the host or as one-off swarm services.
 - **Webhook notifications** send job execution results to Slack, Discord, Teams, Matrix, ntfy, Pushover, PagerDuty, Gotify, or *any HTTP endpoint* — set a bundled `preset` for service-specific formatting, or just `url = ...` to POST a JSON payload via the bundled `json-post` fallback. SSRF protection on top.
-- **Logging middlewares** integrate with email, file saves, and legacy Slack to report
+- **Logging middlewares** integrate with email and file saves to report
   job output and status.
 - **Dynamic Docker detection** uses Docker events by default for instant container
   pickup (`--docker-events=true`, the only CLI flag in this group). The other
   three knobs are INI-only: `docker-poll-interval` (opt-in container polling for
   environments where events are unavailable), `polling-fallback` (default `10s`
   — auto-enables polling if the event stream fails), and `config-poll-interval`
-  (default `10s` — drives INI file reload checks). The legacy `--docker-poll-interval`
-  CLI flag is deprecated and now sets the unified `Config.Docker.PollInterval`,
-  which `ApplyDeprecationMigrations` splits into the new INI keys at parse time
+  (default `10s` — drives INI file reload checks)
   — see the [split semantics in Container Detection and Configuration Reloading](#container-detection-and-configuration-reloading).
 - **Config validation** via the `validate` command to check your configuration
   before running.
@@ -217,9 +215,7 @@ they override values from the config file and Docker labels.
 | --- | --- | --- |
 | `OFELIA_CONFIG` | `--config` | Path or glob pattern to the configuration file(s) |
 | `OFELIA_DOCKER_FILTER` | `--docker-filter` | Docker container filter (comma separated for multiple) |
-| `OFELIA_POLL_INTERVAL` | `--docker-poll-interval` | **Deprecated** — legacy unified poll interval. The CLI flag stays for backward compatibility; prefer setting `config-poll-interval` (INI reloads) and `docker-poll-interval` (container polling, opt-in) directly in the INI `[global]` section. See [Container Detection and Configuration Reloading](#container-detection-and-configuration-reloading). |
 | `OFELIA_DOCKER_EVENTS` | `--docker-events` | Use Docker events for container detection (default `true`; disable for opt-in polling) |
-| `OFELIA_DOCKER_NO_POLL` | `--docker-no-poll` | Disable polling Docker for labels |
 | `OFELIA_DOCKER_INCLUDE_STOPPED` | `--docker-include-stopped` | Include stopped containers when reading Docker labels (only for job-run) |
 | `OFELIA_LOG_LEVEL` | `--log-level` | Set the log level |
 | `OFELIA_ENABLE_PPROF` | `--enable-pprof` | Enable the pprof HTTP server |
@@ -241,7 +237,7 @@ Ofelia merges options from multiple sources in the following order. Values from 
 
 The daemon watches `config.ini` and reloads it automatically when the file changes.
 
-Job definitions and most `[global]` middleware options (`slack-*`, `save-*`,
+Job definitions and most `[global]` middleware options (`save-*`,
 `mail-*`, `webhook-*`, `log-level`, `max-runtime`, `max-concurrent-jobs`) are applied on reload, as are new and
 changed `[webhook "name"]` sections. Options that start
 servers (`enable-web`, `web-address`, `enable-pprof`, `pprof-address`) and all
@@ -281,7 +277,6 @@ See [Architecture overview](docs/architecture.md) for details about the schedule
 - `webhook` to send notifications via Slack, Discord, Teams, ntfy, Pushover, PagerDuty, Gotify, or custom HTTP endpoints. See [Webhook Documentation](docs/webhooks.md) for configuration details.
 - `mail` to send mails
 - `save` to save structured execution reports to a directory. The destination folder is created automatically if it doesn't exist.
-- `slack` (**deprecated**) to send messages via a slack webhook - migrate to the new webhook system
 
 ### Global Options
 
@@ -309,8 +304,6 @@ See [Architecture overview](docs/architecture.md) for details about the schedule
 - `webhook-preset-cache-dir` - directory used to cache remote presets.
 - `webhook-allowed-hosts` - comma-separated allow-list of webhook target hosts (default: `*`; supports wildcards).
 
-- `slack-webhook` - (**deprecated**) URL of the slack webhook. Migrate to `[webhook "name"]` sections.
-- `slack-only-on-error` - (**deprecated**) only send a slack message if the execution was not successful.
 - `log-level` - logging level (DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL). When set in the config file this level is applied from startup unless `--log-level` is provided.
 - `enable-web` - enable the built-in web UI.
 - `web-address` - address for the web UI server (default `:8081`).
@@ -428,10 +421,10 @@ flag.
 **Ofelia** reads labels of all Docker containers for configuration by default. To apply on a subset of containers only, use the flag `--docker-filter` (or `-f`) similar to the [filtering for `docker ps`](https://docs.docker.com/engine/reference/commandline/ps/#filter). E.g. to apply only to the current Docker Compose project using a `label` filter:
 
 You can also configure how often Ofelia polls Docker for label changes and reloads
-the INI configuration when the file has changed. The default interval is `10s`.
-Override it with `--docker-poll-interval` or the `poll-interval` option in the
-`[docker]` section of the config file. Set it to `0` to disable both polling and
-automatic reloads. Command-line values only override the configuration when the
+the INI configuration when the file has changed, with `docker-poll-interval` and
+`config-poll-interval` in the `[docker]` section of the config file; see
+[Container Detection and Configuration Reloading](#container-detection-and-configuration-reloading).
+Command-line values only override the configuration when the
 flags are explicitly provided. A reload re-registers a job when one of its
 execution settings changed (for example `user`, `container`, `environment` or
 `max-runtime`, not only `schedule` and `command`); jobs whose settings are
@@ -519,21 +512,10 @@ include-stopped = false
 
 - `--docker-events`: Enable/disable Docker event-based container detection
 - `--docker-include-stopped`: Include stopped containers when reading Docker labels (see "Include stopped containers" in the [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for full documentation)
-- `--docker-poll-interval`: Deprecated legacy poll interval (affects config + container polling)
-- `--docker-no-poll`: Deprecated; disable container polling
 
-#### Backwards Compatibility
-
-The old `poll-interval` and `no-poll` options still work but are deprecated:
-
-```ini
-[docker]
-# DEPRECATED: Use config-poll-interval and docker-poll-interval instead
-poll-interval = 10s
-
-# DEPRECATED: Use docker-poll-interval=0 instead
-no-poll = true
-```
+The options `poll-interval` and `no-poll` and the flags `--docker-poll-interval` and
+`--docker-no-poll` were removed in v2.0.0; see
+[Options removed in v2.0.0](docs/CONFIGURATION.md#options-removed-in-v200).
 
 ### Dynamic Docker configuration
 
@@ -553,7 +535,10 @@ Use the INI file to:
 
 ```ini
 [global]
-slack-webhook = https://myhook.com/auth
+webhook-webhooks = my-hook
+
+[webhook "my-hook"]
+url = https://myhook.com/auth
 
 [job-run "job-executed-on-new-container"]
 schedule = @hourly

@@ -74,8 +74,8 @@ sequenceDiagram
         MW->>MW: Send email notification
     end
     
-    alt Slack middleware
-        MW->>MW: Send slack message
+    alt Webhook middleware
+        MW->>MW: Send webhook notifications
     end
     
     alt Save middleware
@@ -180,7 +180,7 @@ graph TB
     
     subgraph "Monitoring Mode"
         EventMode[Event-based<br/>default: --docker-events=true CLI flag]
-        Poll[Polling<br/>opt-in: --docker-poll-interval CLI flag<br/>or docker-poll-interval INI key]
+        Poll[Polling<br/>opt-in: docker-poll-interval INI key]
         Fallback[Polling fallback<br/>polling-fallback INI key, default 10s if events fail]
     end
     
@@ -192,7 +192,7 @@ graph TB
     Parser -->|Job Definitions| Sched
     
     EventMode -.->|--docker-events| Monitor
-    Poll -.->|--docker-poll-interval| Monitor
+    Poll -.->|docker-poll-interval INI| Monitor
     Fallback -.->|polling-fallback INI| Monitor
     
     Sched -->|Schedule Jobs| Jobs
@@ -238,7 +238,7 @@ graph LR
         MW5[Output Capture]
         MW6[Metrics Recording]
         MW7[Email Notification]
-        MW8[Slack Notification]
+        MW8[Webhook Notification]
         MW9[Save Report]
     end
     
@@ -252,7 +252,7 @@ graph LR
     MW5 -->|Capture| MW6
     MW6 -->|Record| MW7
     MW7 -->|Email?| MW8
-    MW8 -->|Slack?| MW9
+    MW8 -->|Webhook?| MW9
     MW9 --> End([Return])
     
     MW1 -.->|Skip if running| End
@@ -518,7 +518,7 @@ graph TB
     
     subgraph "Middlewares"
         Mail[mail.go<br/>Email Notifications]
-        Slack[slack.go<br/>Slack Integration]
+        Webhook[webhook.go<br/>Webhook Notifications]
         Save[save.go<br/>Report Persistence]
         Overlap[overlap.go<br/>Concurrency Control]
     end
@@ -539,7 +539,7 @@ graph TB
     Scheduler --> Jobs
     Scheduler --> Context
     Context --> Mail
-    Context --> Slack
+    Context --> Webhook
     Context --> Save
     Context --> Overlap
     

@@ -3,5 +3,5 @@
 
 // Package middlewares implements the hooks that run around a job execution and
 // report its outcome: writing logs and JSON reports to disk, sending e-mail,
-// and posting to Slack or a generic webhook endpoint.
+// and posting to a webhook endpoint such as Slack.
 package middlewares

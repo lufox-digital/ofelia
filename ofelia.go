@@ -75,6 +75,16 @@ type globalOptions struct {
 // would silently take that away.
 const defaultConfigFile = "/etc/ofelia/config.ini"
 
+// refuseUnknownFlag is the parser's handler for a flag no command declares. A
+// removed flag names its replacement; any other flag gets the error the parser
+// returns without a handler.
+func refuseUnknownFlag(option string, _ flags.SplitArgument, _ []string) ([]string, error) {
+	if err := cli.RemovedFlagError(option); err != nil {
+		return nil, err //nolint:wrapcheck // the message is complete, and run logs it as is
+	}
+	return nil, &flags.Error{Type: flags.ErrUnknownFlag, Message: fmt.Sprintf("unknown flag `%s'", option)}
+}
+
 // run holds what main used to do and returns the process exit code instead of
 // ending the process, so the exit status is a value tests can assert on.
 func run(args []string) int {
@@ -111,6 +121,8 @@ func run(args []string) int {
 	logger, levelVar := buildLogger(pre.LogLevel)
 
 	parser := flags.NewNamedParser("ofelia", flags.Default|flags.AllowBoolValues)
+
+	parser.UnknownOptionHandler = refuseUnknownFlag
 
 	// Accept the global flags before the subcommand too. The values are
 	// already in `pre`; re-declaring them here is what stops the parser

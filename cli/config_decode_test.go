@@ -35,8 +35,6 @@ func TestDecodeWithMetadata_BasicDecode(t *testing.T) {
 	assert.Equal(t, "test", cfg.Name)
 	assert.Equal(t, 42, cfg.Count)
 	assert.NotNil(t, result)
-	assert.True(t, result.UsedKeys["name"])
-	assert.True(t, result.UsedKeys["count"])
 	assert.Empty(t, result.UnusedKeys)
 }
 
@@ -59,7 +57,6 @@ func TestDecodeWithMetadata_UnusedKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "test", cfg.Name)
 	assert.NotNil(t, result)
-	assert.True(t, result.UsedKeys["name"])
 	assert.Len(t, result.UnusedKeys, 2)
 	assert.Contains(t, result.UnusedKeys, "unknown")
 	assert.Contains(t, result.UnusedKeys, "typo")
@@ -126,40 +123,6 @@ func TestNormalizeKey(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
-}
-
-func TestMergeUsedKeys(t *testing.T) {
-	t.Parallel()
-
-	result1 := &DecodeResult{
-		UsedKeys: map[string]bool{"key1": true, "key2": true},
-	}
-	result2 := &DecodeResult{
-		UsedKeys: map[string]bool{"key2": true, "key3": true},
-	}
-	result3 := (*DecodeResult)(nil) // nil result should be handled
-
-	merged := mergeUsedKeys(result1, result2, result3)
-
-	assert.True(t, merged["key1"])
-	assert.True(t, merged["key2"])
-	assert.True(t, merged["key3"])
-	assert.Len(t, merged, 3)
-}
-
-func TestCollectInputKeys(t *testing.T) {
-	t.Parallel()
-
-	input := map[string]any{
-		"poll-interval": 30,
-		"Poll-Interval": 30, // duplicate with different case
-		"no-poll":       true,
-	}
-
-	keys := collectInputKeys(input)
-
-	assert.True(t, keys["pollinterval"])
-	assert.True(t, keys["nopoll"])
 }
 
 func TestExtractMapstructureKeys_SimpleStruct(t *testing.T) {
@@ -232,7 +195,7 @@ func TestExtractMapstructureKeys_ExecJobConfig(t *testing.T) {
 
 	// Should contain keys from middleware configs (via squash)
 	assert.Contains(t, keys, "no-overlap")
-	assert.Contains(t, keys, "slack-webhook")
+	assert.Contains(t, keys, "webhooks")
 	assert.Contains(t, keys, "smtp-host")
 }
 
@@ -693,7 +656,6 @@ func TestDecodeWithMetadata_EmptyInput(t *testing.T) {
 	result, err := decodeWithMetadata(map[string]any{}, &cfg)
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Name)
-	assert.Empty(t, result.UsedKeys)
 	assert.Empty(t, result.UnusedKeys)
 }
 
@@ -726,13 +688,6 @@ func TestExtractMapstructureKeys_NonStruct(t *testing.T) {
 
 	keys := extractMapstructureKeys("not-a-struct")
 	assert.Nil(t, keys)
-}
-
-func TestMergeUsedKeys_AllNil(t *testing.T) {
-	t.Parallel()
-
-	merged := mergeUsedKeys(nil, nil, nil)
-	assert.Empty(t, merged)
 }
 
 func TestDecodeWithMetadata_TimeDuration(t *testing.T) {
@@ -851,17 +806,4 @@ max-runtime = 45m
 	require.NoError(t, err, "service job max-runtime = 45m should parse without error")
 	require.Contains(t, cfg.ServiceJobs, "test-svc")
 	assert.Equal(t, 45*time.Minute, cfg.ServiceJobs["test-svc"].MaxRuntime)
-}
-
-func TestMergeUsedKeys_FalseValues(t *testing.T) {
-	t.Parallel()
-
-	result := &DecodeResult{
-		UsedKeys: map[string]bool{"key1": true, "key2": false},
-	}
-
-	merged := mergeUsedKeys(result)
-	assert.True(t, merged["key1"])
-	assert.False(t, merged["key2"], "false values should not be merged")
-	assert.Len(t, merged, 1)
 }

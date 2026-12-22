@@ -1039,43 +1039,6 @@ func TestSave_SaveToDisk_StderrWriteError(t *testing.T) {
 	assert.Contains(t, err.Error(), "write stderr log")
 }
 
-// ---- slack.go coverage ----
-
-func TestSlackPushMessage_InvalidURL(t *testing.T) {
-	t.Parallel()
-
-	m := &Slack{
-		SlackWebhook: "not-a-valid-url",
-		Client:       &http.Client{Timeout: 1 * time.Second},
-	}
-
-	ctx, _ := setupTestContext(t)
-	ctx.Start()
-	ctx.Stop(nil)
-
-	// Should not panic, just log error
-	assert.NotPanics(t, func() {
-		m.pushMessage(ctx)
-	})
-}
-
-func TestSlackPushMessage_EmptySchemeURL(t *testing.T) {
-	t.Parallel()
-
-	m := &Slack{
-		SlackWebhook: "://missing-scheme",
-		Client:       &http.Client{Timeout: 1 * time.Second},
-	}
-
-	ctx, _ := setupTestContext(t)
-	ctx.Start()
-	ctx.Stop(nil)
-
-	assert.NotPanics(t, func() {
-		m.pushMessage(ctx)
-	})
-}
-
 // ---- webhook.go coverage ----
 
 func TestNewWebhook_ValidationError(t *testing.T) {

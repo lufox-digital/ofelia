@@ -155,7 +155,7 @@ func TestAPIJob_CreatedJobs(t *testing.T) {
 				assert.Equal(t, tc.wantUser, user)
 			}
 			assert.Equal(t, apiJobMiddlewares, middlewareTypes(j))
-			assert.NotContains(t, f.configKeys(t, name), "SlackWebhook",
+			assert.NotContains(t, f.configKeys(t, name), "MailOnlyOnError",
 				"the config object shows the core job, not the notification settings")
 		})
 	}

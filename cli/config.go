@@ -50,7 +50,6 @@ const (
 // Config contains the configuration
 type Config struct {
 	Global struct {
-		middlewares.SlackConfig         `mapstructure:",squash"`
 		middlewares.SaveConfig          `mapstructure:",squash"`
 		middlewares.MailConfig          `mapstructure:",squash"`
 		middlewares.WebhookGlobalConfig `mapstructure:",squash"`
@@ -74,7 +73,7 @@ type Config struct {
 		// Default: "nobody" (secure unprivileged user)
 		DefaultUser string `gcfg:"default-user" mapstructure:"default-user" default:"nobody"`
 		// NotificationCooldown sets the minimum time between duplicate error notifications.
-		// When a job fails with the same error, notifications (Slack, email, webhooks) will be
+		// When a job fails with the same error, notifications (email, webhooks) will be
 		// suppressed until this cooldown period expires. Set to 0 to disable deduplication.
 		// Default: 0 (disabled - all notifications sent)
 		NotificationCooldown time.Duration `gcfg:"notification-cooldown" mapstructure:"notification-cooldown" validate:"gte=0" default:"0"`
@@ -161,6 +160,11 @@ type Config struct {
 	// a reload of the INI file merges into the new [global] section.
 	labelGlobals   map[string]any
 	WebhookConfigs *WebhookConfigs
+	// removedOptions are the removed options this config was parsed with.
+	removedOptions []removedOptionUse
+	// removedLabels names the removed options of the last label read, so
+	// that the next read does not log them again.
+	removedLabels []string
 }
 
 // RLock takes the read lock that guards the job maps, for a reader on
@@ -415,10 +419,10 @@ func listGlobDir(dir string) ([]os.DirEntry, error) {
 // empties a value that is only a comment.
 var iniLoadOptions = ini.LoadOptions{AllowShadows: true, InsensitiveKeys: true, SpaceBeforeInlineComment: true}
 
-// loadConfigFile reads one INI config file, parses it into c, merges used keys
-// into allUsedKeys, logs unknown-key warnings, and updates latest with the file
-// mod-time. Returns an error only when the file cannot be read or parsed.
-func loadConfigFile(f string, c *Config, logger *slog.Logger, allUsedKeys map[string]bool, latest *time.Time) error {
+// loadConfigFile reads one INI config file, parses it into c, reports removed
+// options and unknown keys, and updates latest with the file mod-time. Returns
+// an error only when the file cannot be read or parsed.
+func loadConfigFile(f string, c *Config, logger *slog.Logger, latest *time.Time) error {
 	data, err := os.ReadFile(f) // #nosec G304 -- file path from user config flag, not external input
 	if err != nil {
 		//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
@@ -435,16 +439,7 @@ func loadConfigFile(f string, c *Config, logger *slog.Logger, allUsedKeys map[st
 		return fmt.Errorf("failed to parse config file %q: %w\n  → Check INI syntax is valid (sections in [brackets], key=value pairs)\n  → Look for syntax errors near line mentioned in error\n  → Use 'ofelia validate --config=%q' to validate syntax", f, parseErr, f)
 	}
 
-	// Merge used keys from this file
-	if parseRes != nil {
-		for k, v := range parseRes.usedKeys {
-			if v {
-				allUsedKeys[k] = true
-			}
-		}
-		// Log warnings for unknown keys
-		logUnknownKeyWarnings(logger, f, parseRes)
-	}
+	c.reportUnusedKeys(logger, f, parseRes)
 
 	if info, statErr := os.Stat(f); statErr == nil && info.ModTime().After(*latest) {
 		*latest = info.ModTime()
@@ -471,10 +466,9 @@ func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode
 	c := NewConfig(logger)
 	c.scheduleState = state
 	var latest time.Time
-	allUsedKeys := make(map[string]bool)
 
 	for _, f := range files {
-		if err := loadConfigFile(f, c, logger, allUsedKeys, &latest); err != nil {
+		if err := loadConfigFile(f, c, logger, &latest); err != nil {
 			return nil, err
 		}
 	}
@@ -500,13 +494,17 @@ func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode
 		}
 	}
 
-	// Handle deprecated configuration options: migrate then warn (using key presence)
-	ResetDeprecationWarnings()
-	deprecationRegistry.SetLogger(logger)
-	ApplyDeprecationMigrationsWithKeys(c, allUsedKeys)
-	CheckDeprecationsWithKeys(c, allUsedKeys)
-
 	return c, nil
+}
+
+// reportUnusedKeys logs the keys of a parsed INI config that set nothing:
+// removed options, which it also records in c, and unknown keys. filename is
+// empty for a config that does not come from a file.
+func (c *Config) reportUnusedKeys(logger *slog.Logger, filename string, res *parseResult) {
+	removed := res.takeRemovedOptions(filename)
+	c.removedOptions = append(c.removedOptions, removed...)
+	logRemovedOptions(logger, removed)
+	logUnknownKeyWarnings(logger, filename, res)
 }
 
 // logUnknownKeyWarnings logs warnings for unknown configuration keys
@@ -627,8 +625,8 @@ func getKnownKeysForJobType(jobType string) []string {
 var newDockerHandler = NewDockerHandler
 
 // BuildFromString is the in-memory counterpart of BuildFromFile: it parses
-// configStr as INI, warns about unknown keys, applies deprecation migrations
-// and, when strict validation is enabled, rejects an invalid configuration.
+// configStr as INI, reports removed options and unknown keys and, when strict
+// validation is enabled, rejects an invalid configuration.
 // Jobs parsed here are marked JobSourceINI. It neither talks to Docker nor
 // creates a scheduler — call InitializeApp on the result for that.
 func BuildFromString(configStr string, logger *slog.Logger) (*Config, error) {
@@ -643,22 +641,7 @@ func BuildFromString(configStr string, logger *slog.Logger) (*Config, error) {
 	}
 	c.expandComposeProjects()
 
-	// Collect used keys for deprecation detection
-	usedKeys := make(map[string]bool)
-	if parseRes != nil {
-		usedKeys = parseRes.usedKeys
-
-		// Log warnings for unknown keys (empty filename for string-based config)
-		if len(parseRes.unknownGlobal) > 0 {
-			logSectionUnknownKeyWarnings(logger, "global", parseRes.unknownGlobal, globalKnownKeys(), "")
-		}
-		if len(parseRes.unknownDocker) > 0 {
-			logSectionUnknownKeyWarnings(logger, "docker", parseRes.unknownDocker, dockerKnownKeys(), "")
-		}
-
-		// Log warnings for unknown keys in job sections (empty filename for string-based config)
-		logJobUnknownKeyWarnings(logger, parseRes.unknownJobs, "")
-	}
+	c.reportUnusedKeys(logger, "", parseRes)
 
 	// Validate the loaded configuration (if enabled)
 	if c.Global.EnableStrictValidation {
@@ -667,12 +650,6 @@ func BuildFromString(configStr string, logger *slog.Logger) (*Config, error) {
 			return nil, fmt.Errorf("configuration validation failed: %w", err)
 		}
 	}
-
-	// Handle deprecated configuration options: migrate then warn (using key presence)
-	ResetDeprecationWarnings()
-	deprecationRegistry.SetLogger(logger)
-	ApplyDeprecationMigrationsWithKeys(c, usedKeys)
-	CheckDeprecationsWithKeys(c, usedKeys)
 
 	return c, nil
 }
@@ -725,7 +702,6 @@ func (c *Config) initNotificationDedup() {
 	middlewares.InitNotificationDedup(c.Global.NotificationCooldown)
 
 	// Inject dedup into global middleware configs
-	c.Global.SlackConfig.Dedup = c.notificationDedup
 	c.Global.MailConfig.Dedup = c.notificationDedup
 	if wm := c.getWebhookManager(); wm != nil {
 		wm.SetDedup(c.notificationDedup)
@@ -810,6 +786,7 @@ func (c *Config) mergeJobsFromDockerContainers() {
 	}
 	parsed := newScratchConfig(c)
 	_ = parsed.buildFromDockerContainers(dockerContainers)
+	c.reportRemovedLabels(parsed.removedOptions)
 
 	mergeJobs(c, c.ExecJobs, parsed.ExecJobs, "exec")
 	mergeJobs(c, c.RunJobs, parsed.RunJobs, "run")
@@ -820,7 +797,7 @@ func (c *Config) mergeJobsFromDockerContainers() {
 	// Merge webhook configs from labels (INI takes precedence)
 	mergeWebhookConfigs(c, parsed.WebhookConfigs)
 
-	// Forward every other allow-listed global key (Slack, Mail, Save,
+	// Forward every other allow-listed global key (Mail, Save,
 	// log-level, max-runtime, notification-cooldown, enable-strict-validation)
 	// from the label-decoded scratch into the live c.Global. Boot path runs
 	// before registerAllJobs, so subsequent mergeNotificationDefaults() calls
@@ -1134,33 +1111,19 @@ func (c *Config) finishJob(name string, j jobConfig, wm *middlewares.WebhookMana
 	return 1
 }
 
-func (c *Config) injectDedup(slack *middlewares.SlackConfig, mail *middlewares.MailConfig) {
+func (c *Config) injectDedup(mail *middlewares.MailConfig) {
 	if c.notificationDedup == nil {
 		return
 	}
-	slack.Dedup = c.notificationDedup
 	mail.Dedup = c.notificationDedup
 }
 
 // mergeNotificationDefaults copies global notification settings to job-level configs
 // when the job-level field has its zero value. This allows partial overrides where
 // a job can specify only `mail-only-on-error: true` while inheriting SMTP settings.
-func (c *Config) mergeNotificationDefaults(slack *middlewares.SlackConfig, mail *middlewares.MailConfig, save *middlewares.SaveConfig) {
-	c.mergeSlackDefaults(slack)
+func (c *Config) mergeNotificationDefaults(mail *middlewares.MailConfig, save *middlewares.SaveConfig) {
 	c.mergeMailDefaults(mail)
 	c.mergeSaveDefaults(save)
-}
-
-// mergeSlackDefaults copies global Slack settings to job config where job has zero values
-func (c *Config) mergeSlackDefaults(job *middlewares.SlackConfig) {
-	global := &c.Global.SlackConfig
-	if job.SlackWebhook == "" {
-		job.SlackWebhook = global.SlackWebhook
-	}
-	// SlackOnlyOnError: inherit from global only when the job didn't explicitly set it (nil).
-	if job.SlackOnlyOnError == nil && global.SlackOnlyOnError != nil {
-		job.SlackOnlyOnError = new(*global.SlackOnlyOnError)
-	}
 }
 
 // mergeMailDefaults copies global Mail settings to job config where job has zero values
@@ -1259,7 +1222,6 @@ func (c *Config) applyDefaultUser(user *string) {
 }
 
 func (c *Config) buildSchedulerMiddlewares(sh *core.Scheduler) {
-	sh.Use(middlewares.NewSlack(&c.Global.SlackConfig)) //nolint:staticcheck // deprecated but kept for backwards compatibility
 	sh.Use(middlewares.NewSave(&c.Global.SaveConfig))
 	sh.Use(middlewares.NewMail(&c.Global.MailConfig))
 
@@ -1371,7 +1333,7 @@ type jobConfig interface {
 	GetJobSource() JobSource
 	SetJobSource(JobSource)
 	ResetMiddlewares(...core.Middleware)
-	notificationConfigs() (*middlewares.SlackConfig, *middlewares.MailConfig, *middlewares.SaveConfig)
+	notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig)
 }
 
 // reconcileParsedJob decides whether a parsed job should be added to current.
@@ -1607,6 +1569,7 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	c.mu.Lock()
 	parsedLabelConfig := newScratchConfig(c)
 	_ = parsedLabelConfig.buildFromDockerContainers(containers)
+	c.reportRemovedLabels(parsedLabelConfig.removedOptions)
 
 	// Security: Log consolidated warning when syncing host-based jobs from container labels
 	if c.Global.AllowHostJobsFromLabels {
@@ -1618,7 +1581,7 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 		}
 	}
 
-	// Forward allow-listed non-webhook globals (Slack, Mail, Save,
+	// Forward allow-listed non-webhook globals (Mail, Save,
 	// log-level, max-runtime, notification-cooldown, enable-strict-validation)
 	// BEFORE syncJobMap so job assembly — which calls
 	// mergeNotificationDefaults — naturally picks
@@ -1651,11 +1614,6 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	// server serializes WebhookConfigs under the read lock.
 	c.syncWebhookConfigs(parsedLabelConfig.WebhookConfigs)
 	c.mu.Unlock()
-
-	// Handle deprecated configuration options in parsed labels: migrate then warn
-	ResetDeprecationWarnings()
-	ApplyDeprecationMigrations(parsedLabelConfig)
-	CheckDeprecations(parsedLabelConfig)
 }
 
 // rebuildAfterGlobalChange re-wires scheduler middlewares and per-job
@@ -1719,7 +1677,7 @@ func (c *Config) iniConfigUpdate() error {
 	c.keepLastLoadedComposeJobs(parsed)
 	// The deduplicator is not read from the file: without it here, the reload
 	// would drop it from the global settings and count that as a change.
-	c.injectDedup(&parsed.Global.SlackConfig, &parsed.Global.MailConfig)
+	c.injectDedup(&parsed.Global.MailConfig)
 	// Neither are the globals from container labels.
 	parsed.mergeLabelGlobals(c.labelGlobals)
 	globalChanged := !reflect.DeepEqual(parsed.Global, c.Global)
@@ -1756,24 +1714,22 @@ func (c *Config) iniConfigUpdate() error {
 type ExecJobConfig struct {
 	core.ExecJob              `mapstructure:",squash"`
 	middlewares.OverlapConfig `mapstructure:",squash"`
-	middlewares.SlackConfig   `mapstructure:",squash"`
 	middlewares.SaveConfig    `mapstructure:",squash"`
 	middlewares.MailConfig    `mapstructure:",squash"`
 	JobWebhookConfig          `mapstructure:",squash"`
 	JobSource                 JobSource `json:"-" mapstructure:"-"`
 }
 
-// jobNotificationConfigs bundles the four per-job middleware config pointers
+// jobNotificationConfigs bundles the three per-job middleware config pointers
 // so buildJobMiddlewares satisfies the S107 ≤7-parameter rule.
 type jobNotificationConfigs struct {
 	Overlap *middlewares.OverlapConfig
-	Slack   *middlewares.SlackConfig
 	Save    *middlewares.SaveConfig
 	Mail    *middlewares.MailConfig
 }
 
 // buildJobMiddlewares replaces the middlewares of job j by the standard
-// per-job stack (Overlap, Slack, Save, Mail), the webhook composite resolved
+// per-job stack (Overlap, Save, Mail), the webhook composite resolved
 // from per-job names unioned with the global selector, and the scheduler's
 // middlewares, if given. Extracted from five
 // identical per-type buildMiddlewares methods because core.Job already
@@ -1789,7 +1745,6 @@ func buildJobMiddlewares(
 ) {
 	chain := []core.Middleware{
 		middlewares.NewOverlap(cfg.Overlap),
-		middlewares.NewSlack(cfg.Slack), //nolint:staticcheck // deprecated but kept for backwards compatibility
 		middlewares.NewSave(cfg.Save),
 		middlewares.NewMail(cfg.Mail),
 	}
@@ -1800,7 +1755,7 @@ func buildJobMiddlewares(
 
 func (c *ExecJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ExecJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
+		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
 		wm, c.GetWebhookNames(), scheduler)
 }
 
@@ -1822,7 +1777,6 @@ func (c *ExecJobConfig) SetJobSource(s JobSource) { c.JobSource = s }
 type RunServiceConfig struct {
 	core.RunServiceJob        `mapstructure:",squash"`
 	middlewares.OverlapConfig `mapstructure:",squash"`
-	middlewares.SlackConfig   `mapstructure:",squash"`
 	middlewares.SaveConfig    `mapstructure:",squash"`
 	middlewares.MailConfig    `mapstructure:",squash"`
 	JobWebhookConfig          `mapstructure:",squash"`
@@ -1845,7 +1799,6 @@ func (c *RunServiceConfig) SetJobSource(s JobSource) { c.JobSource = s }
 type RunJobConfig struct {
 	core.RunJob               `mapstructure:",squash"`
 	middlewares.OverlapConfig `mapstructure:",squash"`
-	middlewares.SlackConfig   `mapstructure:",squash"`
 	middlewares.SaveConfig    `mapstructure:",squash"`
 	middlewares.MailConfig    `mapstructure:",squash"`
 	JobWebhookConfig          `mapstructure:",squash"`
@@ -1854,7 +1807,7 @@ type RunJobConfig struct {
 
 func (c *RunJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
+		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
 		wm, c.GetWebhookNames(), scheduler)
 }
 
@@ -1883,7 +1836,6 @@ func (c *RunJobConfig) Hash() (string, error) {
 type LocalJobConfig struct {
 	core.LocalJob             `mapstructure:",squash"`
 	middlewares.OverlapConfig `mapstructure:",squash"`
-	middlewares.SlackConfig   `mapstructure:",squash"`
 	middlewares.SaveConfig    `mapstructure:",squash"`
 	middlewares.MailConfig    `mapstructure:",squash"`
 	JobWebhookConfig          `mapstructure:",squash"`
@@ -1906,7 +1858,6 @@ func (c *LocalJobConfig) SetJobSource(s JobSource) { c.JobSource = s }
 type ComposeJobConfig struct {
 	core.ComposeJob           `mapstructure:",squash"`
 	middlewares.OverlapConfig `mapstructure:",squash"`
-	middlewares.SlackConfig   `mapstructure:",squash"`
 	middlewares.SaveConfig    `mapstructure:",squash"`
 	middlewares.MailConfig    `mapstructure:",squash"`
 	JobWebhookConfig          `mapstructure:",squash"`
@@ -1926,19 +1877,19 @@ func (c *ComposeJobConfig) SetJobSource(s JobSource) { c.JobSource = s }
 
 func (c *LocalJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.LocalJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
+		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
 		wm, c.GetWebhookNames(), scheduler)
 }
 
 func (c *ComposeJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ComposeJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
+		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
 		wm, c.GetWebhookNames(), scheduler)
 }
 
 func (c *RunServiceConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunServiceJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
+		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
 		wm, c.GetWebhookNames(), scheduler)
 }
 
@@ -1996,14 +1947,6 @@ type DockerConfig struct {
 	// 1s → 2s → 4s → 8s → 16s spacing (≈31s total). Capped at 5min per
 	// step to bound the daemon's startup delay on a wedged Docker host.
 	StartupRetryInterval time.Duration `mapstructure:"startup-retry-interval" validate:"gte=0,lte=5m" default:"1s"`
-
-	// Deprecated: Use ConfigPollInterval and DockerPollInterval instead.
-	// If set, this value is used for both config and container polling (BC).
-	PollInterval time.Duration `mapstructure:"poll-interval" validate:"gte=0"`
-
-	// Deprecated: Use DockerPollInterval=0 instead.
-	// If true, disables container polling entirely.
-	DisablePolling bool `mapstructure:"no-poll" default:"false"`
 }
 
 // decodeJobSection dispatches a single INI section to the appropriate decodeJob
@@ -2073,7 +2016,6 @@ func latestChanged(files []string, prev time.Time) (time.Time, bool, error) {
 
 // parseResult holds the results from parsing global, docker, and job sections
 type parseResult struct {
-	usedKeys      map[string]bool
 	unknownGlobal []string
 	unknownDocker []string
 	unknownJobs   []jobUnknownKeys
@@ -2086,10 +2028,10 @@ type jobUnknownKeys struct {
 	UnknownKeys []string // Keys that didn't match any struct field
 }
 
-// decodeIniSection decodes a named INI section into dst. It merges the
-// decoded keys into usedKeys and returns the slice of unrecognized keys.
+// decodeIniSection decodes a named INI section into dst and returns the slice
+// of unrecognized keys.
 // Returns a nil slice and no error when the section is absent.
-func decodeIniSection(cfg *ini.File, name string, dst any, usedKeys map[string]bool) ([]string, error) {
+func decodeIniSection(cfg *ini.File, name string, dst any) ([]string, error) {
 	// ini.HasSection avoids the error-on-absent pattern that triggers nilerr.
 	if !cfg.HasSection(name) {
 		return nil, nil
@@ -2100,29 +2042,22 @@ func decodeIniSection(cfg *ini.File, name string, dst any, usedKeys map[string]b
 	if decErr != nil {
 		return nil, fmt.Errorf("decode [%s]: %w", name, decErr)
 	}
-	for k, v := range decResult.UsedKeys {
-		if v {
-			usedKeys[k] = true
-		}
-	}
 	return decResult.UnusedKeys, nil
 }
 
 func parseGlobalAndDocker(cfg *ini.File, c *Config) (*parseResult, error) {
-	result := &parseResult{
-		usedKeys: make(map[string]bool),
-	}
+	result := &parseResult{}
 
 	var err error
 	// c.WebhookConfigs.Global aliases &c.Global.WebhookGlobalConfig (set in
 	// NewConfig), so mapstructure-decoded webhook-* keys are visible to the
 	// webhook subsystem without an explicit copy. The embedded struct was
 	// pre-seeded with defaults in NewConfig(), so unset keys retain them.
-	result.unknownGlobal, err = decodeIniSection(cfg, "global", &c.Global, result.usedKeys)
+	result.unknownGlobal, err = decodeIniSection(cfg, "global", &c.Global)
 	if err != nil {
 		return nil, err
 	}
-	result.unknownDocker, err = decodeIniSection(cfg, "docker", &c.Docker, result.usedKeys)
+	result.unknownDocker, err = decodeIniSection(cfg, "docker", &c.Docker)
 	if err != nil {
 		return nil, err
 	}

@@ -55,7 +55,6 @@ type TestJobConfig struct {
 	MailConfig
 	OverlapConfig
 	SaveConfig
-	SlackConfig
 }
 
 func (j *TestJob) Run(ctx *core.Context) error {

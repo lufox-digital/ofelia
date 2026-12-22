@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/test"
@@ -53,14 +52,8 @@ func TestDaemonCommand_ApplyOptions(t *testing.T) {
 		LogLevel:      "debug",
 	}
 
-	interval := 30 * time.Second
-	cmd.DockerPollInterval = &interval
-
 	useEvents := true
 	cmd.DockerUseEvents = &useEvents
-
-	noPoll := true
-	cmd.DockerNoPoll = &noPoll
 
 	dockerIncludeStopped := true
 	cmd.DockerIncludeStopped = &dockerIncludeStopped
@@ -72,14 +65,8 @@ func TestDaemonCommand_ApplyOptions(t *testing.T) {
 	if len(cfg.Docker.Filters) != 1 {
 		t.Errorf("Expected 1 filter, got %d", len(cfg.Docker.Filters))
 	}
-	if cfg.Docker.PollInterval != 30*time.Second {
-		t.Errorf("Expected poll interval 30s, got %v", cfg.Docker.PollInterval)
-	}
 	if !cfg.Docker.UseEvents {
 		t.Error("Expected UseEvents to be true")
-	}
-	if !cfg.Docker.DisablePolling {
-		t.Error("Expected DisablePolling to be true")
 	}
 	if !cfg.Global.EnableWeb {
 		t.Error("Expected EnableWeb to be true")

@@ -97,16 +97,12 @@ func TestApplyOptions_AllFields(t *testing.T) {
 	logger := test.NewTestLogger()
 	config := NewConfig(logger)
 
-	pollInterval := 5 * time.Minute
 	useEvents := true
-	noPoll := false
 	includeStopped := true
 
 	cmd := &DaemonCommand{
 		DockerFilters:        []string{"label=ofelia.enabled=true"},
-		DockerPollInterval:   &pollInterval,
 		DockerUseEvents:      &useEvents,
-		DockerNoPoll:         &noPoll,
 		DockerIncludeStopped: &includeStopped,
 		EnableWeb:            true,
 		WebAddr:              ":9090",
@@ -124,9 +120,7 @@ func TestApplyOptions_AllFields(t *testing.T) {
 	cmd.applyOptions(config)
 
 	assert.Equal(t, []string{"label=ofelia.enabled=true"}, config.Docker.Filters)
-	assert.Equal(t, 5*time.Minute, config.Docker.PollInterval)
 	assert.True(t, config.Docker.UseEvents)
-	assert.False(t, config.Docker.DisablePolling)
 	assert.True(t, config.Docker.IncludeStopped)
 	assert.True(t, config.Global.EnableWeb)
 	assert.Equal(t, ":9090", config.Global.WebAddr)

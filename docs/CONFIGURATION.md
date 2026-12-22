@@ -116,13 +116,18 @@ smtp-password = ${SMTP_PASSWORD}
 email-from = notifications@example.com
 email-to = admin@example.com
 
-# Slack notifications
-slack-webhook = https://hooks.slack.com/services/XXX/YYY/ZZZ
-slack-only-on-error = true
+# Slack notifications for every job
+webhook-webhooks = slack-alerts
 
 # Output settings
 save-folder = /var/log/ofelia
 save-only-on-error = true
+
+[webhook "slack-alerts"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = error
 
 # No job definitions in INI - jobs come from Docker labels
 ```
@@ -154,7 +159,7 @@ services:
 
 **How It Works**:
 - Ofelia always reads the config file first (defaults to `/etc/ofelia/config.ini`)
-- Global settings (email, slack, save options) are loaded from INI
+- Global settings (email, webhooks, save options) are loaded from INI
 - Docker labels provide job definitions dynamically
 - Jobs inherit global notification settings unless explicitly overridden
 - If a job is defined in both INI and labels with the same name, the INI version takes precedence
@@ -198,9 +203,7 @@ services:
       ofelia.service: "true"
       ofelia.enabled: "true"
       # Global settings via labels (on Ofelia container with ofelia.service=true)
-      ofelia.slack-webhook: "https://hooks.slack.com/services/XXX/YYY/ZZZ"
-      ofelia.slack-only-on-error: "true"
-      # Webhook notifications (recommended over deprecated slack-webhook)
+      # Webhook notifications
       ofelia.webhook.slack.preset: "slack"
       ofelia.webhook.slack.id: "T00000000/B00000000000"
       ofelia.webhook.slack.secret: "XXXXXXXXXXXXXXXXXXXXXXXX"
@@ -240,9 +243,7 @@ services:
 | `OFELIA_CONFIG` | Config file path | `/etc/ofelia/config.ini` |
 | `OFELIA_LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) | INFO |
 | `OFELIA_DOCKER_FILTER` | Docker container filter | (none) |
-| `OFELIA_POLL_INTERVAL` | Deprecated legacy poll interval (affects config and container polling) | (unset) |
 | `OFELIA_DOCKER_EVENTS` | Use Docker events instead of polling | true |
-| `OFELIA_DOCKER_NO_POLL` | Disable Docker polling | false |
 | `OFELIA_DOCKER_INCLUDE_STOPPED` | Include stopped containers when reading Docker labels (only for job-run) | false |
 | `OFELIA_ENABLE_WEB` | Enable web UI | false |
 | `OFELIA_WEB_ADDRESS` | Web UI bind address | :8081 |
@@ -423,8 +424,8 @@ default-user = nobody        # For job-exec, job-run and job-service-run; see "T
 #                       replicas of one scaled service share the name)
 job-exec-label-scope = service
 
-# Notification deduplication: suppress duplicate error notifications (Slack, email,
-# webhooks) for jobs that fail repeatedly with the same error. Each webhook has a
+# Notification deduplication: suppress duplicate error notifications (email, webhooks)
+# for jobs that fail repeatedly with the same error. Each webhook has a
 # cooldown of its own. Set to 0 (default) to disable deduplication and emit every
 # notification. Accepts any Go duration (`5m`, `1h`, `30s`).
 notification-cooldown = 0
@@ -438,9 +439,9 @@ notification-cooldown = 0
 # jobs that can be due at the same moment. INI-only: a container label cannot set it. Applied on reload.
 max-concurrent-jobs = 10
 
-# Notification Settings (deprecated Slack middleware - prefer the webhook system below)
-slack-webhook = https://hooks.slack.com/services/XXX/YYY/ZZZ
-slack-only-on-error = true
+# Webhooks for every job; each name is a [webhook "name"] section, see
+# "Webhook Notifications" below
+webhook-webhooks = slack-alerts
 
 # Email Settings
 email-from = ofelia@example.com
@@ -572,8 +573,7 @@ console-height = 24         # Initial pseudo-TTY rows (only honored when tty=tru
 console-width  = 80         # Initial pseudo-TTY columns
 
 # Middleware Configuration
-slack-webhook = https://hooks.slack.com/...
-slack-only-on-error = true
+webhooks = slack-alerts      # Names of [webhook "name"] sections
 
 email-to = dba@example.com
 email-subject = Database Backup Report
@@ -797,7 +797,7 @@ services:
       # Health check job
       ofelia.job-exec.db-health.schedule: "@every 5m"
       ofelia.job-exec.db-health.command: "pg_isready -U postgres"
-      ofelia.job-exec.db-health.slack-only-on-error: "true"
+      ofelia.job-exec.db-health.webhooks: "slack-alerts"
       
   app:
     image: myapp:latest
@@ -831,7 +831,6 @@ services:
 
       # Docker Settings
       - OFELIA_DOCKER_EVENTS=true         # Use events instead of polling
-      - OFELIA_POLL_INTERVAL=30s          # Poll interval for labels
       - OFELIA_DOCKER_FILTER=label=monitored=true  # Filter containers
 
       # Web UI
@@ -925,8 +924,6 @@ Override configuration using environment variables:
 ```bash
 # Global settings
 OFELIA_DOCKER_HOST=tcp://docker:2376
-OFELIA_DOCKER_POLL_INTERVAL=1m
-OFELIA_SLACK_URL=https://hooks.slack.com/...
 OFELIA_WEB_PASSWORD_HASH='$2a$12$...'
 
 # Job-specific (format: OFELIA_JOB_TYPE_NAME_PROPERTY)
@@ -939,7 +936,6 @@ OFELIA_JOB_RUN_CLEANUP_IMAGE=alpine:3.18
 ```bash
 ofelia daemon \
   --config=/etc/ofelia/config.ini \
-  --docker-poll-interval=30s \
   --docker-events \
   --enable-web \
   --web-address=:8080 \
@@ -950,9 +946,9 @@ ofelia daemon \
 
 ## Middleware Configuration
 
-### Webhook Notifications (Recommended)
+### Webhook Notifications
 
-The new webhook notification system supports multiple services (Slack, Discord, Teams, Matrix, ntfy, Pushover, PagerDuty, Gotify) with named webhooks that can be assigned to specific jobs.
+Webhook notifications support multiple services (Slack, Discord, Teams, Matrix, ntfy, Pushover, PagerDuty, Gotify) with named webhooks that can be assigned to specific jobs.
 
 ```ini
 [global]
@@ -978,24 +974,6 @@ webhooks = slack-alerts, discord-notify
 ```
 
 > **See [Webhook Documentation](./webhooks.md)** for complete configuration options, all bundled presets, custom preset creation, and security considerations.
-
-### Slack Notifications (Deprecated)
-
-> **Note**: The `slack-webhook` option is deprecated. Please migrate to the new [webhook notification system](#webhook-notifications-recommended) which provides better flexibility, multiple service support, and per-job webhook assignment.
-
-```ini
-[job-exec "important-task"]
-schedule = @daily
-container = worker
-command = important-task.sh
-
-# Slack settings (DEPRECATED - use [webhook "name"] sections instead)
-# Only slack-webhook and slack-only-on-error are accepted by the legacy
-# middleware. For channel routing, mentions, custom username/avatar, etc.,
-# migrate to the webhook notification system above (preset = slack).
-slack-webhook = https://hooks.slack.com/services/XXX/YYY/ZZZ
-slack-only-on-error = false
-```
 
 ### Email Notifications
 
@@ -1023,7 +1001,6 @@ Notification settings support inheritance from global to job-level configuration
 | Setting Type | Inherited Fields | Notes |
 |--------------|------------------|-------|
 | **Email** | `smtp-host`, `smtp-port`, `smtp-user`, `smtp-password`, `email-from`, `email-to`, `email-subject`, `mail-only-on-error`, `mail-output-in-body` | SMTP connection details and behavior flags are inherited |
-| **Slack** | `slack-webhook`, `slack-only-on-error` | Webhook URL and behavior flags are inherited |
 | **Save** | `save-folder`, `save-only-on-error` | Save folder and behavior flags are inherited |
 
 **Example: Partial Override**
@@ -1055,10 +1032,10 @@ email-to = critical-alerts@example.com
 
 **Important Notes:**
 
-- Boolean fields (`mail-only-on-error`, `slack-only-on-error`, `save-only-on-error`) are fully inherited from global config and can be overridden per-job in both directions (global true + job false, or global false + job true)
+- Boolean fields (`mail-only-on-error`, `save-only-on-error`) are fully inherited from global config and can be overridden per-job in both directions (global true + job false, or global false + job true)
 - `mail-output-in-body` is inherited the same way: a job that sets `mail-output-in-body = 0` keeps the attachments even when `[global]` sets a value
 - Job-level settings always take precedence over global settings when explicitly set
-- To enable notifications for a job, at minimum specify `email-to` or `slack-webhook` at either global or job level
+- To enable notifications for a job, at minimum specify `email-to` at either global or job level, or name a webhook in `webhook-webhooks` (global) or `webhooks` (job)
 
 ### Output Saving
 
@@ -1407,8 +1384,48 @@ When enabled, strict validation provides:
    schedule = @every 5m
    container = app
    command = health-check.sh
-   slack-only-on-error = true
+   webhooks = slack-alerts
    ```
+
+## Options removed in v2.0.0
+
+| Removed | Where it was accepted | Replacement |
+|---------|-----------------------|-------------|
+| `slack-webhook` | `[global]`, job sections, container labels | A `[webhook "name"]` section with `preset = slack`, named in `webhook-webhooks` (`[global]`) or `webhooks` (job) |
+| `slack-only-on-error` | `[global]`, job sections, container labels | `trigger = error` for `true`, `trigger = always` for `false` or unset, in the `[webhook "name"]` section |
+| `poll-interval` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval` |
+| `no-poll = true` | `[docker]` | `docker-poll-interval = 0` and `polling-fallback = 0` |
+| `--docker-poll-interval`, `OFELIA_POLL_INTERVAL` | daemon | as for `poll-interval`, in the `[docker]` section |
+| `--docker-no-poll`, `OFELIA_DOCKER_NO_POLL` | daemon | as for `no-poll`, in the `[docker]` section |
+
+A removed option in the INI file, in a container label or in the environment is
+ignored, and an error in the log names the option, the place where it is set and
+its replacement. The jobs keep running. `ofelia doctor` fails while one is set;
+`ofelia validate` logs the same error and accepts the file, as for an unknown key.
+A removed command-line flag stops the daemon at start with the same information.
+A change of the `[docker]` settings needs a restart of the daemon; a webhook is applied
+when the INI file is reloaded.
+
+The poll settings, before and after:
+
+```ini
+[docker]
+# before: poll-interval = 30s
+config-poll-interval = 30s
+polling-fallback = 30s
+# only with events = false:
+docker-poll-interval = 30s
+```
+
+```ini
+[docker]
+# before: no-poll = true
+docker-poll-interval = 0
+polling-fallback = 0
+```
+
+[Migration from slack-webhook](./webhooks.md#migration-from-slack-webhook) has the
+Slack settings and what differs between the two.
 
 ## Validation
 

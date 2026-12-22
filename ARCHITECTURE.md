@@ -81,12 +81,11 @@ Features:
 - Label-based job discovery
 - Container lifecycle management
 
-### 5. Notification System (`middlewares/`, e.g. `mail.go`, `slack.go`)
+### 5. Notification System (`middlewares/`, e.g. `mail.go`, `webhook.go`)
 
 Sends job execution notifications via:
 - **Email** (SMTP)
-- **Slack** (webhook)
-- **Gotify** (push notifications)
+- **Slack, Gotify and others** (webhook presets)
 - **Custom webhooks** (HTTP POST)
 
 Notifications include:
@@ -186,7 +185,7 @@ ofelia/
 │   ├── scheduler.go        # Job scheduler
 │   ├── docker_*.go         # Docker integration
 │   └── *job.go             # Job type implementations
-├── middlewares/            # Notification handlers (mail, slack, etc.)
+├── middlewares/            # Notification handlers (mail, webhook, etc.)
 ├── docs/                   # Documentation
 ├── .github/                # CI/CD workflows
 └── docker-compose.yml      # Development environment

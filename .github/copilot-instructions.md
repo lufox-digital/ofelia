@@ -36,7 +36,7 @@ Install hooks with: `./scripts/install-hooks.sh`
 - **`config/`**: Configuration loading and validation from INI files and Docker labels
 - **`core/`**: Core job scheduling engine, job execution, and cron integration
 - **`web/`**: HTTP API and web UI server (embedded static files)
-- **`logging/`**: Logging middleware (mail, Slack, save-to-disk)
+- **`logging/`**: Logging middleware (mail, webhooks, save-to-disk)
 - **`metrics/`**: Prometheus metrics integration
 - **`middlewares/`**: Execution middlewares for job lifecycle
 - **`static/`**: Web UI static assets (embedded in binary)

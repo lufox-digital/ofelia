@@ -136,4 +136,5 @@ Implement a two-layer validation approach using:
 
 - mapstructure Metadata: https://pkg.go.dev/github.com/mitchellh/mapstructure#Metadata
 - go-playground/validator: https://pkg.go.dev/github.com/go-playground/validator/v10
-- Implementation: `cli/config_decode.go`, `cli/config_validate.go`, `cli/deprecations.go`
+- Implementation: `cli/config_decode.go`, `cli/config_validate.go`
+- The deprecation detection and `DecodeResult.UsedKeys` were removed in v2.0.0 with the three options they served; `cli/removed_options.go` reports removed options from the unknown keys

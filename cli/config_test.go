@@ -748,7 +748,6 @@ func TestBuildSchedulerMiddlewares(t *testing.T) {
 	t.Parallel()
 
 	cfg := Config{}
-	cfg.Global.SlackConfig.SlackWebhook = "http://example.com/webhook"
 	cfg.Global.SaveConfig.SaveFolder = "/tmp"
 	cfg.Global.MailConfig.EmailTo = "to@example.com"
 	cfg.Global.MailConfig.EmailFrom = "from@example.com"
@@ -756,12 +755,10 @@ func TestBuildSchedulerMiddlewares(t *testing.T) {
 	sh := core.NewScheduler(test.NewTestLogger())
 	cfg.buildSchedulerMiddlewares(sh)
 	ms := sh.Middlewares()
-	assert.Len(t, ms, 3)
-	_, ok := ms[0].(*middlewares.Slack)
+	assert.Len(t, ms, 2)
+	_, ok := ms[0].(*middlewares.Save)
 	assert.True(t, ok)
-	_, ok = ms[1].(*middlewares.Save)
-	assert.True(t, ok)
-	_, ok = ms[2].(*middlewares.Mail)
+	_, ok = ms[1].(*middlewares.Mail)
 	assert.True(t, ok)
 }
 
@@ -892,44 +889,6 @@ func TestMergeMailDefaults(t *testing.T) {
 	assert.Equal(t, "job-only.example.com", jobMail3.SMTPHost)
 	assert.Equal(t, 25, jobMail3.SMTPPort)
 	assert.Empty(t, jobMail3.SMTPUser)
-}
-
-func TestMergeSlackDefaults(t *testing.T) {
-	t.Parallel()
-
-	cfg := NewConfig(test.NewTestLogger())
-	cfg.Global.SlackConfig.SlackWebhook = "https://hooks.slack.com/services/global"
-	cfg.Global.SlackConfig.SlackOnlyOnError = new(true)
-
-	jobSlack := middlewares.SlackConfig{
-		SlackOnlyOnError: new(true),
-	}
-	cfg.mergeSlackDefaults(&jobSlack)
-
-	assert.Equal(t, "https://hooks.slack.com/services/global", jobSlack.SlackWebhook)
-	require.NotNil(t, jobSlack.SlackOnlyOnError)
-	assert.True(t, *jobSlack.SlackOnlyOnError)
-
-	// Job without SlackOnlyOnError (nil) should inherit global=true
-	jobSlack2 := middlewares.SlackConfig{
-		SlackWebhook: "https://hooks.slack.com/services/job-specific",
-	}
-	cfg.mergeSlackDefaults(&jobSlack2)
-
-	assert.Equal(t, "https://hooks.slack.com/services/job-specific", jobSlack2.SlackWebhook)
-	require.NotNil(t, jobSlack2.SlackOnlyOnError, "Global slack-only-on-error=true should propagate to job")
-	assert.True(t, *jobSlack2.SlackOnlyOnError)
-
-	// Global=false should not override job=true
-	cfg3 := NewConfig(test.NewTestLogger())
-	cfg3.Global.SlackConfig.SlackWebhook = "https://hooks.slack.com/services/global"
-	cfg3.Global.SlackConfig.SlackOnlyOnError = new(false)
-	jobSlack3 := middlewares.SlackConfig{
-		SlackOnlyOnError: new(true),
-	}
-	cfg3.mergeSlackDefaults(&jobSlack3)
-	require.NotNil(t, jobSlack3.SlackOnlyOnError)
-	assert.True(t, *jobSlack3.SlackOnlyOnError, "Job slack-only-on-error=true should NOT be overridden by global false")
 }
 
 func TestMergeMailDefaultsBoolFieldLimitation(t *testing.T) {

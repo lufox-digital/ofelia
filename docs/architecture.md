@@ -109,7 +109,7 @@ deduplicated by type, so attaching the same middleware twice is a no-op —
 implementations that legitimately need multiple instances (e.g. several
 webhook destinations) opt into per-instance dedup via a `Key() string` method.
 Ofelia provides built-in middleware for logging via mail, saving execution
-reports, sending Slack messages and webhooks, deduplicating overlapping runs,
+reports, sending webhooks, deduplicating overlapping runs,
 and skipping already-running jobs. Custom middleware can be added by
 implementing the interface in `core` and attaching it to the scheduler or to
 individual jobs. See `core/common.go` (`Context.Next`, `Middleware`) and
