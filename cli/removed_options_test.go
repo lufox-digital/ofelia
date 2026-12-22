@@ -114,7 +114,7 @@ func assertINIMessages(t *testing.T, h *test.Handler, of string) {
 	require.Len(t, messages, 9)
 	requireMessage(t, messages, "'slack-webhook' ([global]"+of+")", "removed in v2.0.0", "ignored", "preset = slack", "webhook-webhooks", guideURL)
 	requireMessage(t, messages, "'slack-only-on-error' ([global]"+of+")", "removed in v2.0.0", "trigger = error")
-	requireMessage(t, messages, "'poll-interval' ([docker]"+of+")", "removed in v2.0.0", "config-poll-interval", "polling-fallback", "docker-poll-interval", "If it was 0, delete it", "unless they are already set")
+	requireMessage(t, messages, "'poll-interval' ([docker]"+of+")", "removed in v2.0.0", "config-poll-interval", "polling-fallback", "docker-poll-interval", "If it was 0, delete it", "unless they are already set to something other than the default")
 	requireMessage(t, messages, "'no-poll' ([docker]"+of+")", "removed in v2.0.0", "docker-poll-interval = 0", "polling-fallback = 0", "if it was false, delete it")
 	for _, section := range []string{`[job-exec "e"]`, `[job-run "r"]`, `[job-local "l"]`, `[job-service-run "s"]`} {
 		requireMessage(t, messages, "'slack-webhook' ("+section+of+")")

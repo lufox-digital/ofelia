@@ -834,12 +834,24 @@ without a `trigger` reports errors only.
 
 ### For one job
 
+Name the webhook in the job and leave `webhook-webhooks` unset; a webhook named there
+is sent for every job:
+
 ```ini
+; before:
+;   [job-exec "my-job"]
+;   slack-webhook = https://hooks.slack.com/services/<id>/<secret>
+;   slack-only-on-error = true
+[webhook "slack"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = error
+
 [job-exec "my-job"]
 schedule = @hourly
 container = myapp
 command = /run-task.sh
-; before: slack-webhook = https://hooks.slack.com/services/...
 webhooks = slack
 ```
 

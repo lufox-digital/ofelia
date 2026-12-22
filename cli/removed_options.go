@@ -57,8 +57,8 @@ var removedOptions = []removedOption{
 		env:       "OFELIA_POLL_INTERVAL",
 		removedIn: removedInV2,
 		migration: "If it was 0, delete it. Otherwise set config-poll-interval and polling-fallback to its value " +
-			"in the [docker] section, with events = false also docker-poll-interval, unless they are already set, " +
-			"and restart the daemon",
+			"in the [docker] section, with events = false also docker-poll-interval, " +
+			"unless they are already set to something other than the default, and restart the daemon",
 	},
 	{
 		name:      "no-poll",

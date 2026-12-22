@@ -1393,7 +1393,7 @@ When enabled, strict validation provides:
 |---------|-----------------------|-------------|
 | `slack-webhook` | `[global]`, job sections, container labels | A `[webhook "name"]` section with `preset = slack`, named in `webhook-webhooks` (`[global]`) or `webhooks` (job) |
 | `slack-only-on-error` | `[global]`, job sections, container labels | `trigger = error` for `true`, `trigger = always` for `false` or unset, in the `[webhook "name"]` section |
-| `poll-interval`, not `0` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval`; each only if it is not already set |
+| `poll-interval`, not `0` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval`; unless they are already set to something other than the default |
 | `poll-interval = 0` | `[docker]` | None: it had no effect, delete it |
 | `no-poll = true` | `[docker]` | `docker-poll-interval = 0` and `polling-fallback = 0` |
 | `no-poll = false` | `[docker]` | None: it had no effect, delete it |
