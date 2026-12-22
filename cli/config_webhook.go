@@ -13,6 +13,7 @@ import (
 
 	ini "gopkg.in/ini.v1"
 
+	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/middlewares"
 )
 
@@ -222,7 +223,7 @@ func (c *Config) syncWebhookConfigs(parsed *WebhookConfigs) {
 	}
 
 	// Re-initialize webhook manager with updated configs
-	if err := c.WebhookConfigs.InitManager(); err != nil {
+	if err := c.initWebhookManager(); err != nil {
 		c.logger.Error(fmt.Sprintf("Failed to re-initialize webhook manager: %v", err))
 		return
 	}
@@ -292,18 +293,29 @@ func webhookConfigChanged(a, b *middlewares.WebhookConfig) bool {
 		a.Device != b.Device
 }
 
+// apiJob is a job from the web API or the state file: a core job, which has
+// only global middlewares (see BuildAPIJob).
+type apiJob interface {
+	core.Job
+	ResetMiddlewares(...core.Middleware)
+}
+
 // rebuildAllMiddlewares resets and rebuilds scheduler and job middlewares.
-// Used after webhook config changes to re-attach updated webhook middlewares.
+// Used after webhook or [global] changes to re-attach updated middlewares.
 func (c *Config) rebuildAllMiddlewares() {
 	c.sh.ResetMiddlewares()
 	c.buildSchedulerMiddlewares(c.sh)
 	wm := c.getWebhookManager()
-	// All jobs (including disabled/paused) remain in Jobs, so one loop suffices.
-	for _, j := range c.sh.Jobs {
-		if jc, ok := j.(jobConfig); ok {
-			jc.ResetMiddlewares()
-			jc.buildMiddlewares(c.logger, wm)
+	// All jobs (including disabled/paused) need middleware updates.
+	// Use safe accessors that hold the scheduler's own lock to get a copy.
+	for _, j := range append(c.sh.GetActiveJobs(), c.sh.GetDisabledJobs()...) {
+		switch j := j.(type) {
+		case jobConfig:
+			j.ResetMiddlewares()
+			j.buildMiddlewares(c.logger, wm)
 			j.Use(c.sh.Middlewares()...)
+		case apiJob:
+			j.ResetMiddlewares(append(c.globalWebhookMiddlewares(j.GetName()), c.sh.Middlewares()...)...)
 		}
 	}
 }

@@ -201,7 +201,7 @@ func (w *Webhook) Run(ctx *core.Context) error {
 	}
 
 	// Check deduplication - suppress duplicate error notifications
-	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.ShouldNotify(ctx) {
+	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.shouldNotifyOn("webhook:"+w.Config.Name+":", ctx) {
 		ctx.Logger.Debug(fmt.Sprintf("Webhook %q notification suppressed (duplicate within cooldown)", w.Config.Name))
 		return err
 	}
@@ -400,6 +400,9 @@ type WebhookManager struct {
 	webhooks     map[string]*WebhookConfig
 	presetLoader *PresetLoader
 	globalConfig *WebhookGlobalConfig
+	// dedup is handed to every webhook GetMiddlewares builds; nil without
+	// a notification-cooldown.
+	dedup *NotificationDedup
 
 	// httpClients caches *http.Client per webhook Timeout so reconciles
 	// (cli.Config.rebuildAllMiddlewares after a Docker label change or
@@ -502,6 +505,13 @@ func (m *WebhookManager) AdoptClientCacheFrom(prior *WebhookManager) {
 	m.mu.Unlock()
 }
 
+// SetDedup sets the deduplicator of the webhooks GetMiddlewares builds from
+// now on. Like the webhooks map it is not locked: the caller must not run it
+// concurrently with GetMiddlewares.
+func (m *WebhookManager) SetDedup(dedup *NotificationDedup) {
+	m.dedup = dedup
+}
+
 // Register adds a webhook configuration
 func (m *WebhookManager) Register(config *WebhookConfig) error {
 	if config.Name == "" {
@@ -532,11 +542,19 @@ func (m *WebhookManager) GetMiddlewares(names []string) ([]core.Middleware, erro
 			return nil, fmt.Errorf("webhook %q not found", name)
 		}
 
+		// The middleware gets a copy: a run reads its configuration while a
+		// reload builds the next middleware from the registered one, and the
+		// defaults filled in below must not make that one look changed.
+		own := *config
+		if m.dedup != nil {
+			own.Dedup = m.dedup
+		}
+
 		// newWebhookWithClient handles ApplyDefaults internally; pass a
 		// nil client so it can decide whether to source one from the
 		// cache after validation succeeds (so a bad-config error never
 		// mints a client). See managerClientGetter below.
-		middleware, err := newWebhookWithClient(config, m.presetLoader, nil, m.cachedClient)
+		middleware, err := newWebhookWithClient(&own, m.presetLoader, nil, m.cachedClient)
 		if err != nil {
 			return nil, fmt.Errorf("create webhook %q: %w", name, err)
 		}

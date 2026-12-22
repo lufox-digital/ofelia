@@ -34,14 +34,33 @@ var (
 // runs the job's own Validate, as for every other job source.
 //
 // It returns the core job, so the scheduler, GET /api/jobs and the state
-// file see the same job type as before. The job carries no middlewares of
-// its own; the scheduler's global ones apply when it is added.
-//
-//nolint:gocognit // predates the gocognit gate; SonarCloud does not report it (go:S3776)
+// file see the same job type as before. The job carries the global webhooks;
+// the scheduler's global middlewares are added when it is registered.
 func (c *Config) BuildAPIJob(name string, def persist.Job) (core.Job, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	job, err := c.assembleAPIJob(name, def)
+	if err != nil {
+		return nil, err
+	}
+	job.Use(c.globalWebhookMiddlewares(name)...)
+	return job, nil
+}
+
+// globalWebhookMiddlewares returns the webhooks of [global] webhook-webhooks
+// for a job that names none itself.
+func (c *Config) globalWebhookMiddlewares(jobName string) []core.Middleware {
+	var ms []core.Middleware
+	attachJobWebhookMiddlewares(c.logger, jobName, c.getWebhookManager(), nil,
+		func(add ...core.Middleware) { ms = append(ms, add...) })
+	return ms
+}
+
+// assembleAPIJob is BuildAPIJob without the middlewares. The caller holds c.mu.
+//
+//nolint:gocognit // predates the gocognit gate; SonarCloud does not report it (go:S3776)
+func (c *Config) assembleAPIJob(name string, def persist.Job) (core.Job, error) {
 	provider := c.dockerProvider()
 	switch def.Type {
 	case persist.JobTypeRun:

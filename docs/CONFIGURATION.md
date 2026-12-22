@@ -424,9 +424,9 @@ default-user = nobody        # For job-exec, job-run and job-service-run; see "T
 job-exec-label-scope = service
 
 # Notification deduplication: suppress duplicate error notifications (Slack, email,
-# save) for jobs that fail repeatedly with the same error. Set to 0 (default) to
-# disable deduplication and emit every notification. Accepts any Go duration
-# (`5m`, `1h`, `30s`).
+# webhooks) for jobs that fail repeatedly with the same error. Each webhook has a
+# cooldown of its own. Set to 0 (default) to disable deduplication and emit every
+# notification. Accepts any Go duration (`5m`, `1h`, `30s`).
 notification-cooldown = 0
 
 # How many jobs run at once, counted across every job of the daemon (default 10).

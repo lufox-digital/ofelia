@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/armon/circbuf"
@@ -392,11 +393,19 @@ func middlewareKey(m Middleware) string {
 // published to the cron runner — there is no in-flight reader during
 // mutation.
 type middlewareContainer struct {
-	m     map[string]Middleware
-	order []string
+	// mwLock guards the chain: a reload replaces it while a run reads it.
+	mwLock sync.RWMutex
+	m      map[string]Middleware
+	order  []string
 }
 
 func (c *middlewareContainer) Use(ms ...Middleware) {
+	c.mwLock.Lock()
+	defer c.mwLock.Unlock()
+	c.use(ms...)
+}
+
+func (c *middlewareContainer) use(ms ...Middleware) {
 	if c.m == nil {
 		c.m = make(map[string]Middleware, 0)
 	}
@@ -416,13 +425,18 @@ func (c *middlewareContainer) Use(ms ...Middleware) {
 	}
 }
 
+// ResetMiddlewares replaces the chain in one step.
 func (c *middlewareContainer) ResetMiddlewares(ms ...Middleware) {
+	c.mwLock.Lock()
+	defer c.mwLock.Unlock()
 	c.m = nil
 	c.order = nil
-	c.Use(ms...)
+	c.use(ms...)
 }
 
 func (c *middlewareContainer) Middlewares() []Middleware {
+	c.mwLock.RLock()
+	defer c.mwLock.RUnlock()
 	ms := make([]Middleware, 0, len(c.order))
 	for _, t := range c.order {
 		ms = append(ms, c.m[t])

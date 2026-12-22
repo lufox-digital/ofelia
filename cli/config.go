@@ -74,7 +74,7 @@ type Config struct {
 		// Default: "nobody" (secure unprivileged user)
 		DefaultUser string `gcfg:"default-user" mapstructure:"default-user" default:"nobody"`
 		// NotificationCooldown sets the minimum time between duplicate error notifications.
-		// When a job fails with the same error, notifications (Slack, email, save) will be
+		// When a job fails with the same error, notifications (Slack, email, webhooks) will be
 		// suppressed until this cooldown period expires. Set to 0 to disable deduplication.
 		// Default: 0 (disabled - all notifications sent)
 		NotificationCooldown time.Duration `gcfg:"notification-cooldown" mapstructure:"notification-cooldown" validate:"gte=0" default:"0"`
@@ -692,7 +692,7 @@ func (c *Config) InitializeApp() error {
 
 	// Initialize webhook manager after all sources (INI + labels) are collected
 	if c.WebhookConfigs != nil && len(c.WebhookConfigs.Webhooks) > 0 {
-		if err := c.WebhookConfigs.InitManager(); err != nil {
+		if err := c.initWebhookManager(); err != nil {
 			return fmt.Errorf("initialize webhook manager: %w", err)
 		}
 		c.logger.Info("Webhook notification system initialized", "count", len(c.WebhookConfigs.Webhooks))
@@ -715,6 +715,9 @@ func (c *Config) initNotificationDedup() {
 	// Inject dedup into global middleware configs
 	c.Global.SlackConfig.Dedup = c.notificationDedup
 	c.Global.MailConfig.Dedup = c.notificationDedup
+	if wm := c.getWebhookManager(); wm != nil {
+		wm.SetDedup(c.notificationDedup)
+	}
 
 	c.logger.Info(fmt.Sprintf("Notification deduplication enabled with cooldown: %s", c.Global.NotificationCooldown))
 }
@@ -727,28 +730,38 @@ func (c *Config) getWebhookManager() *middlewares.WebhookManager {
 	return nil
 }
 
-// refreshWebhookManagerOnGlobalChange re-initializes the webhook manager so that
+// initWebhookManager builds the webhook manager from the current webhooks and
+// gives it the deduplicator of notification-cooldown.
+func (c *Config) initWebhookManager() error {
+	if err := c.WebhookConfigs.InitManager(); err != nil {
+		return err
+	}
+	c.WebhookConfigs.Manager.SetDedup(c.notificationDedup)
+	return nil
+}
+
+// refreshWebhookManager re-initializes the webhook manager so that
 // snapshotted state (URL validator wired up via SetGlobalSecurityConfig, preset
 // loader) picks up new values from the embedded WebhookGlobalConfig. The data
 // store itself is already live thanks to the c.WebhookConfigs.Global pointer
-// alias set up in NewConfig() (#620). Skipped when the manager was never
-// initialized (no webhooks configured at startup) — nothing to refresh.
-func (c *Config) refreshWebhookManagerOnGlobalChange() {
-	if c.WebhookConfigs == nil || c.WebhookConfigs.Manager == nil {
+// alias set up in NewConfig() (#620). A daemon that started without a webhook
+// gets its manager here when a reload adds the first one; without any webhook
+// there is nothing to do.
+func (c *Config) refreshWebhookManager() {
+	if c.WebhookConfigs == nil || (c.WebhookConfigs.Manager == nil && len(c.WebhookConfigs.Webhooks) == 0) {
 		return
 	}
-	if err := c.WebhookConfigs.InitManager(); err != nil {
+	if err := c.initWebhookManager(); err != nil {
 		c.logger.Error("Failed to re-initialize webhook manager during live-reload", "error", err)
 	}
 }
 
-// mergeReloadedWebhookSections copies newly added [webhook "name"] sections
-// from the reloaded INI's parsed config into the live config. Returns true
-// when at least one new webhook was added so the caller can re-init the
-// webhook manager (registering the new entries and refreshing the URL
-// validator). INI-defined webhooks already present are left untouched: a
-// rename of an existing section is treated as a separate add (the operator
-// can clear stale entries by restarting the daemon if needed). See #640.
+// mergeReloadedWebhookSections copies new and changed [webhook "name"] sections
+// from the reloaded INI's parsed config into the live config, also over a
+// label-defined webhook of the same name, as at boot. Returns true when it
+// copied one, so the caller re-initializes the webhook manager and rebuilds
+// the middlewares. A section that is gone from the file stays registered until
+// a restart: a rename is a separate add. See #640.
 func (c *Config) mergeReloadedWebhookSections(parsed *Config) bool {
 	if parsed == nil || parsed.WebhookConfigs == nil {
 		return false
@@ -759,16 +772,17 @@ func (c *Config) mergeReloadedWebhookSections(parsed *Config) bool {
 	if c.WebhookConfigs.iniWebhookNames == nil {
 		c.WebhookConfigs.iniWebhookNames = make(map[string]struct{})
 	}
-	added := false
+	merged := false
 	for name, wh := range parsed.WebhookConfigs.Webhooks {
-		if _, exists := c.WebhookConfigs.Webhooks[name]; exists {
+		_, isINI := c.WebhookConfigs.iniWebhookNames[name]
+		if existing, ok := c.WebhookConfigs.Webhooks[name]; ok && isINI && !webhookConfigChanged(existing, wh) {
 			continue
 		}
 		c.WebhookConfigs.Webhooks[name] = wh
 		c.WebhookConfigs.iniWebhookNames[name] = struct{}{}
-		added = true
+		merged = true
 	}
-	return added
+	return merged
 }
 
 func (c *Config) initDockerHandler() error {
@@ -1605,22 +1619,11 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 }
 
 // rebuildAfterGlobalChange re-wires scheduler middlewares and per-job
-// middleware chains when the [global] section changed on live-reload.
+// middleware chains when the [global] section or a webhook changed on
+// live-reload.
 func (c *Config) rebuildAfterGlobalChange() {
-	c.refreshWebhookManagerOnGlobalChange()
-	c.sh.ResetMiddlewares()
-	c.buildSchedulerMiddlewares(c.sh)
-	wm := c.getWebhookManager()
-	// All jobs (including disabled/paused) need middleware updates.
-	// Use safe accessors that hold the scheduler's own lock to get a copy.
-	allJobs := append(c.sh.GetActiveJobs(), c.sh.GetDisabledJobs()...)
-	for _, j := range allJobs {
-		if jc, ok := j.(jobConfig); ok {
-			jc.ResetMiddlewares()
-			jc.buildMiddlewares(c.logger, wm)
-			j.Use(c.sh.Middlewares()...)
-		}
-	}
+	c.refreshWebhookManager()
+	c.rebuildAllMiddlewares()
 	if err := ApplyLogLevel(c.Global.LogLevel, c.levelVar); err != nil {
 		c.logger.Warn(fmt.Sprintf("Failed to apply global log level (using default): %v", err))
 	}
@@ -1674,6 +1677,9 @@ func (c *Config) iniConfigUpdate() error {
 	defer c.mu.Unlock()
 
 	c.keepLastLoadedComposeJobs(parsed)
+	// The deduplicator is not read from the file: without it here, the reload
+	// would drop it from the global settings and count that as a change.
+	c.injectDedup(&parsed.Global.SlackConfig, &parsed.Global.MailConfig)
 	globalChanged := !reflect.DeepEqual(parsed.Global, c.Global)
 	c.configFiles = files
 	c.configModTime = latest
@@ -1688,18 +1694,12 @@ func (c *Config) iniConfigUpdate() error {
 		c.Global = parsed.Global
 		c.sh.SetGlobalMaxRuntime(c.Global.MaxRuntime)
 		c.applyMaxConcurrentJobs()
-		c.rebuildAfterGlobalChange()
 	}
 
-	// Surface newly added [webhook "name"] sections from the reloaded INI into
-	// the live config. Without this step a brand-new webhook block has no
-	// effect until restart — only the embedded global fields benefit from the
-	// dual-store collapse from #620. INI source wins on collisions; existing
-	// entries are left untouched (label-defined entries keep their state, and
-	// a webhook re-named in the INI is treated as a removal-then-add at the
-	// next reconcile rather than a silent overwrite). See #640.
-	if c.mergeReloadedWebhookSections(parsed) {
-		c.refreshWebhookManagerOnGlobalChange()
+	// Take new and changed [webhook "name"] sections over before the rebuild,
+	// so that the running jobs get them without a restart. See #640.
+	if c.mergeReloadedWebhookSections(parsed) || globalChanged {
+		c.rebuildAfterGlobalChange()
 	}
 
 	c.syncAllJobMapsFromINI(parsed)

@@ -36,6 +36,13 @@ func NewNotificationDedup(cooldown time.Duration) *NotificationDedup {
 // true (no deduplication for success). Failed executions are deduplicated
 // based on job name, command, and error message.
 func (d *NotificationDedup) ShouldNotify(ctx *core.Context) bool {
+	return d.shouldNotifyOn("", ctx)
+}
+
+// shouldNotifyOn is ShouldNotify for one of several channels that share the
+// deduplicator, such as the webhooks of a job. Each channel has a cooldown of
+// its own: a failure that one webhook reported is still new to the next one.
+func (d *NotificationDedup) shouldNotifyOn(channel string, ctx *core.Context) bool {
 	// Disabled dedup - always notify
 	if d.cooldown == 0 {
 		return true
@@ -46,7 +53,7 @@ func (d *NotificationDedup) ShouldNotify(ctx *core.Context) bool {
 		return true
 	}
 
-	key := d.generateKey(ctx)
+	key := channel + d.generateKey(ctx)
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
