@@ -16,6 +16,9 @@ import (
 // release that removed an option.
 const configurationDoc = "https://github.com/lufox-digital/ofelia/blob/main/docs/CONFIGURATION.md"
 
+// removedInV2 is the release that removed the options deprecated in v1.
+const removedInV2 = "v2.0.0"
+
 // ErrRemovedFlag is returned for a command-line flag an earlier release
 // accepted and this one does not.
 var ErrRemovedFlag = errors.New("removed command-line flag")
@@ -39,20 +42,20 @@ func (o removedOption) guide() string {
 var removedOptions = []removedOption{
 	{
 		name:      "slack-webhook",
-		removedIn: "v2.0.0",
+		removedIn: removedInV2,
 		migration: "No Slack message is sent for it. Define a [webhook \"slack\"] section with preset = slack, " +
 			"id, secret and trigger, and name it in webhook-webhooks ([global]) or webhooks (job)",
 	},
 	{
 		name:      "slack-only-on-error",
-		removedIn: "v2.0.0",
+		removedIn: removedInV2,
 		migration: "Set trigger = error (for true) or trigger = always (for false) in the [webhook \"name\"] section",
 	},
 	{
 		name:      "poll-interval",
 		flag:      "docker-poll-interval",
 		env:       "OFELIA_POLL_INTERVAL",
-		removedIn: "v2.0.0",
+		removedIn: removedInV2,
 		migration: "Set config-poll-interval and polling-fallback in the [docker] section, " +
 			"and with events = false also docker-poll-interval",
 	},
@@ -60,7 +63,7 @@ var removedOptions = []removedOption{
 		name:      "no-poll",
 		flag:      "docker-no-poll",
 		env:       "OFELIA_DOCKER_NO_POLL",
-		removedIn: "v2.0.0",
+		removedIn: removedInV2,
 		migration: "Set docker-poll-interval = 0 and polling-fallback = 0 in the [docker] section",
 	},
 }

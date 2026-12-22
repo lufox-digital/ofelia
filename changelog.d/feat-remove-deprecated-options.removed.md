@@ -22,4 +22,5 @@
 
   A job's `webhooks` add to the global ones; a job's `slack-webhook` replaced the
   global one. See
-  [Options removed in v2.0.0](https://github.com/lufox-digital/ofelia/blob/main/docs/CONFIGURATION.md#options-removed-in-v200).
+  [Options removed in v2.0.0](https://github.com/lufox-digital/ofelia/blob/main/docs/CONFIGURATION.md#options-removed-in-v200)
+  ([#1050](https://github.com/lufox-digital/ofelia/pull/1050)).

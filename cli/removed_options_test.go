@@ -30,8 +30,9 @@ func TestRemovedOptions_Documented(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "docs", "CONFIGURATION.md"))
 	require.NoError(t, err)
+	guide := strings.ReplaceAll(string(raw), "\r\n", "\n") // a Windows checkout has CRLF
 	for _, o := range removedOptions {
-		_, section, found := strings.Cut(string(raw), "\n## Options removed in "+o.removedIn+"\n")
+		_, section, found := strings.Cut(guide, "\n## Options removed in "+o.removedIn+"\n")
 		require.True(t, found, "no section for %s", o.removedIn)
 		section, _, _ = strings.Cut(section, "\n## ")
 		for _, name := range []string{o.name, o.flag, o.env} {
