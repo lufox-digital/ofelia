@@ -34,22 +34,33 @@ const (
 
 // webhookReceiver counts the notifications it gets per URL path.
 type webhookReceiver struct {
-	url  string
-	mu   sync.Mutex
-	hits map[string]int
+	url    string
+	mu     sync.Mutex
+	hits   map[string]int
+	status int // answer; 0 is 200
 }
 
 func newWebhookReceiver(t *testing.T) *webhookReceiver {
 	t.Helper()
 	r := &webhookReceiver{hits: map[string]int{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.hits[req.URL.Path]++
+		if r.status != 0 {
+			w.WriteHeader(r.status)
+		}
 	}))
 	t.Cleanup(srv.Close)
 	r.url = srv.URL
 	return r
+}
+
+// answer sets the status code of the following answers.
+func (r *webhookReceiver) answer(status int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.status = status
 }
 
 // take returns the hits since the last call.
@@ -339,32 +350,35 @@ func TestWebhookParity_ReloadedINIWebhookWinsOverLabel(t *testing.T) {
 	assert.Equal(t, map[string]int{"/ini": 1}, r.take())
 }
 
-// A reload replaces the middlewares of an API job while a run reads them;
-// go test -race reports an unlocked access.
+// A reload replaces the middlewares of a registered job in one step while a run
+// reads them; go test -race reports an unlocked access.
 func TestWebhookParity_ReloadDuringRunDoesNotRace(t *testing.T) {
 	r := newWebhookReceiver(t)
-	cfg, reload := bootConfig(t, "[global]\nwebhook-webhooks = a\n"+r.section("a", "a", "skipped"))
+	job := iniJob("ini", failingCommand)
+	cfg, reload := bootConfig(t, "[global]\nwebhook-webhooks = a\n"+r.section("a", "a", "skipped")+job)
 	addAPIJob(t, cfg, "api", failingCommand)
-	job := cfg.sh.GetAnyJob("api")
+	jobs := []core.Job{cfg.sh.GetAnyJob("api"), cfg.sh.GetAnyJob("ini")}
 	var wg sync.WaitGroup
-	incomplete := 0
+	incomplete := make([]int, len(jobs))
 	reloaded := make(chan struct{})
-	wg.Go(func() {
-		for {
-			select {
-			case <-reloaded:
-				return
-			default:
+	for i, job := range jobs {
+		wg.Go(func() {
+			for {
+				select {
+				case <-reloaded:
+					return
+				default:
+				}
+				if len(job.Middlewares()) != 1 {
+					incomplete[i]++
+				}
 			}
-			if len(job.Middlewares()) != 1 {
-				incomplete++
-			}
-		}
-	})
-	for i := range 10 {
-		reload("[global]\nwebhook-webhooks = a\n" + r.section("a", fmt.Sprintf("p%d", i), "skipped"))
+		})
+	}
+	for i := range 50 {
+		reload("[global]\nwebhook-webhooks = a\n" + r.section("a", fmt.Sprintf("p%d", i), "skipped") + job)
 	}
 	close(reloaded)
 	wg.Wait()
-	assert.Zero(t, incomplete, "runs that would have missed the webhook")
+	assert.Equal(t, []int{0, 0}, incomplete, "runs that would have missed the webhook")
 }

@@ -154,7 +154,13 @@ type Config struct {
 	logger            *slog.Logger
 	levelVar          *slog.LevelVar
 	notificationDedup *middlewares.NotificationDedup
-	WebhookConfigs    *WebhookConfigs
+	// stopDedupCleanup stops the routine that drops expired entries of
+	// notificationDedup; nil without a deduplicator.
+	stopDedupCleanup func()
+	// labelGlobals are the globals of the last read container labels, which
+	// a reload of the INI file merges into the new [global] section.
+	labelGlobals   map[string]any
+	WebhookConfigs *WebhookConfigs
 }
 
 // RLock takes the read lock that guards the job maps, for a reader on
@@ -709,7 +715,13 @@ func (c *Config) initNotificationDedup() {
 		return // Dedup disabled
 	}
 
+	if c.stopDedupCleanup != nil {
+		c.stopDedupCleanup()
+	}
 	c.notificationDedup = middlewares.NewNotificationDedup(c.Global.NotificationCooldown)
+	// An entry is of no use after the cooldown; a shorter interval than a
+	// minute would only cost time.
+	c.stopDedupCleanup = c.notificationDedup.StartCleanupRoutine(max(c.Global.NotificationCooldown, time.Minute))
 	middlewares.InitNotificationDedup(c.Global.NotificationCooldown)
 
 	// Inject dedup into global middleware configs
@@ -824,6 +836,7 @@ func (c *Config) mergeJobsFromDockerContainers() {
 	prevLogLevel := c.Global.LogLevel
 	prevCooldown := c.Global.NotificationCooldown
 	_ = c.applyAllowListedGlobals(parsed)
+	c.labelGlobals = parsed.labelGlobals
 	c.refreshRuntimeKnobsAfterGlobalMerge(prevLogLevel, prevCooldown)
 }
 
@@ -1265,9 +1278,8 @@ func (c *Config) buildSchedulerMiddlewares(sh *core.Scheduler) {
 // middlewares.NewWebhookMiddleware composite. Wrapping is required because
 // core.middlewareContainer.Use() deduplicates by reflect type — adding
 // individual *middlewares.Webhook instances would lose every webhook past
-// the first. Errors from resolution (unknown name, preset load, missing
-// required variable) are logged so misconfigurations are visible instead
-// of silently disabling notifications.
+// the first. A webhook that cannot be resolved (unknown name, preset load,
+// missing required variable) is logged and left out; the others are attached.
 //
 // jobName is used only in the error log so operators can locate the offending
 // job from a multi-job daemon.
@@ -1287,16 +1299,20 @@ func attachJobWebhookMiddlewares(
 	if len(names) == 0 {
 		return
 	}
-	mws, err := wm.GetMiddlewares(names)
-	if err != nil {
-		if logger == nil {
-			logger = slog.Default()
+	if logger == nil {
+		logger = slog.Default()
+	}
+	var mws []core.Middleware
+	for _, name := range names {
+		mw, err := wm.GetMiddlewares([]string{name})
+		if err != nil {
+			const msg = "webhook middleware attach failed; this webhook is " +
+				"disabled for this job until config changes trigger a rebuild " +
+				"(or daemon restart). enable log-level=debug for resolution details."
+			logger.Error(msg, "job", jobName, "webhook", name, "error", err)
+			continue
 		}
-		const msg = "webhook middleware attach failed; webhook notifications " +
-			"disabled for this job until config changes trigger a rebuild " +
-			"(or daemon restart). enable log-level=debug for resolution details."
-		logger.Error(msg, "job", jobName, "webhooks", names, "error", err)
-		return
+		mws = append(mws, mw...)
 	}
 	if composite := middlewares.NewWebhookMiddleware(mws); composite != nil {
 		use(composite)
@@ -1340,9 +1356,14 @@ func unionWebhookNames(global, perJob []string) []string {
 // error logging so it reaches the daemon's configured handler/level rather
 // than slog.Default(); nil falls back to slog.Default() for tests that don't
 // care about log capture.
+//
+// buildMiddlewares replaces the chain of the job in one step, because a run may
+// read it: the job's own middlewares, then the scheduler's, which registering
+// the job adds and only a job that is registered already needs here.
 type jobConfig interface {
 	core.Job
-	buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager)
+	buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware)
+	webhookSetting() *string
 	Hash() (string, error)
 	GetJobSource() JobSource
 	SetJobSource(JobSource)
@@ -1433,6 +1454,7 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 		if c.forgetRefusedChange(name) && c.sh.GetAnyJob(name) == core.Job(oldJob) {
 			c.sh.DiscardRefusal(name)
 		}
+		c.takeOverWebhooks(oldJob, newJob)
 		return false
 	}
 	// Another job holds the name, such as a job from the state file, which
@@ -1468,6 +1490,18 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 	c.registerJobAs(name, newJob, wasDisabled)
 	// caller updates current map entry
 	return true
+}
+
+// takeOverWebhooks gives oldJob the webhooks of its reloaded definition. The
+// hash does not cover them: a new value needs another middleware chain, not
+// another registration.
+func (c *Config) takeOverWebhooks(oldJob, newJob jobConfig) {
+	old, parsed := oldJob.webhookSetting(), *newJob.webhookSetting()
+	if *old == parsed {
+		return
+	}
+	*old = parsed
+	c.rebuildMiddlewares(oldJob)
 }
 
 // wasDisabled reports whether name is disabled in the scheduler, or was
@@ -1593,6 +1627,7 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	prevLogLevel := c.Global.LogLevel
 	prevCooldown := c.Global.NotificationCooldown
 	_ = c.applyAllowListedGlobals(parsedLabelConfig)
+	c.labelGlobals = parsedLabelConfig.labelGlobals
 	// Re-apply process-wide knobs (log level, notification deduplicator)
 	// BEFORE syncJobMap so job assembly (which injects the dedup pointer
 	// into per-job middlewares via c.injectDedup) sees the freshly-rebuilt
@@ -1680,6 +1715,8 @@ func (c *Config) iniConfigUpdate() error {
 	// The deduplicator is not read from the file: without it here, the reload
 	// would drop it from the global settings and count that as a change.
 	c.injectDedup(&parsed.Global.SlackConfig, &parsed.Global.MailConfig)
+	// Neither are the globals from container labels.
+	parsed.mergeLabelGlobals(c.labelGlobals)
 	globalChanged := !reflect.DeepEqual(parsed.Global, c.Global)
 	c.configFiles = files
 	c.configModTime = latest
@@ -1730,30 +1767,36 @@ type jobNotificationConfigs struct {
 	Mail    *middlewares.MailConfig
 }
 
-// buildJobMiddlewares attaches the standard per-job middleware stack
-// (Overlap, Slack, Save, Mail) to job j, then the webhook composite resolved
-// from per-job names unioned with the global selector. Extracted from five
+// buildJobMiddlewares replaces the middlewares of job j by the standard
+// per-job stack (Overlap, Slack, Save, Mail), the webhook composite resolved
+// from per-job names unioned with the global selector, and the scheduler's
+// middlewares, if given. Extracted from five
 // identical per-type buildMiddlewares methods because core.Job already
 // promotes GetName() and Use(...) from the embedded BareJob, so there's no
 // remaining per-type variation worth duplicating.
 func buildJobMiddlewares(
 	logger *slog.Logger,
-	j core.Job,
+	j apiJob,
 	cfg jobNotificationConfigs,
 	wm *middlewares.WebhookManager,
 	webhookNames []string,
+	scheduler []core.Middleware,
 ) {
-	j.Use(middlewares.NewOverlap(cfg.Overlap))
-	j.Use(middlewares.NewSlack(cfg.Slack)) //nolint:staticcheck // deprecated but kept for backwards compatibility
-	j.Use(middlewares.NewSave(cfg.Save))
-	j.Use(middlewares.NewMail(cfg.Mail))
-	attachJobWebhookMiddlewares(logger, j.GetName(), wm, webhookNames, j.Use)
+	chain := []core.Middleware{
+		middlewares.NewOverlap(cfg.Overlap),
+		middlewares.NewSlack(cfg.Slack), //nolint:staticcheck // deprecated but kept for backwards compatibility
+		middlewares.NewSave(cfg.Save),
+		middlewares.NewMail(cfg.Mail),
+	}
+	attachJobWebhookMiddlewares(logger, j.GetName(), wm, webhookNames,
+		func(add ...core.Middleware) { chain = append(chain, add...) })
+	j.ResetMiddlewares(append(chain, scheduler...)...)
 }
 
-func (c *ExecJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager) {
+func (c *ExecJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ExecJob,
 		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames())
+		wm, c.GetWebhookNames(), scheduler)
 }
 
 // GetJobSource reports where this job was defined, INI or container labels.
@@ -1804,10 +1847,10 @@ type RunJobConfig struct {
 	JobSource                 JobSource `json:"-" mapstructure:"-"`
 }
 
-func (c *RunJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager) {
+func (c *RunJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunJob,
 		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames())
+		wm, c.GetWebhookNames(), scheduler)
 }
 
 // GetJobSource reports where this job was defined, INI or container labels.
@@ -1876,22 +1919,22 @@ func (c *ComposeJobConfig) GetJobSource() JobSource { return c.JobSource }
 // ExecJobConfig.SetJobSource for who calls it and why it is not operator-settable.
 func (c *ComposeJobConfig) SetJobSource(s JobSource) { c.JobSource = s }
 
-func (c *LocalJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager) {
+func (c *LocalJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.LocalJob,
 		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames())
+		wm, c.GetWebhookNames(), scheduler)
 }
 
-func (c *ComposeJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager) {
+func (c *ComposeJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ComposeJob,
 		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames())
+		wm, c.GetWebhookNames(), scheduler)
 }
 
-func (c *RunServiceConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager) {
+func (c *RunServiceConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunServiceJob,
 		jobNotificationConfigs{&c.OverlapConfig, &c.SlackConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames())
+		wm, c.GetWebhookNames(), scheduler)
 }
 
 // DockerConfig holds the daemon's Docker-side settings: which containers are

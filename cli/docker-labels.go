@@ -109,6 +109,7 @@ func (c *Config) buildFromDockerContainers(containers []DockerContainerInfo) err
 	execJobs, localJobs, runJobs, serviceJobs, composeJobs, globals, webhookLabels := c.splitContainersLabelsIntoJobMapsByType(containers)
 
 	if len(globals) > 0 {
+		c.labelGlobals = globals
 		result, err := decodeWithMetadata(globals, &c.Global)
 		if err != nil {
 			return fmt.Errorf("decode global labels: %w", err)

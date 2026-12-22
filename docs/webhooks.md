@@ -202,8 +202,9 @@ When both INI and Docker labels define a webhook with the same name, the **INI c
 
 When Docker container events are enabled (`--docker-events`), webhook configurations from labels are automatically synced when containers start, stop, or change. If webhook labels are added or modified, the webhook manager is re-initialized and all job middlewares are rebuilt.
 
-A reload of the INI file does the same for new and changed `[webhook "name"]` sections
-and for `webhook-webhooks`, also when the daemon started without a webhook. A section
+A reload of the INI file does the same for new and changed `[webhook "name"]` sections,
+for `webhook-webhooks` and for the `webhooks` of a job, also when the daemon started
+without a webhook. A job whose `webhooks` changed is not restarted. A section
 that is removed from the file stays defined until the daemon restarts; remove its name
 from `webhook-webhooks` and from the jobs to stop it at once.
 
@@ -268,6 +269,10 @@ webhooks; they send the global ones of `webhook-webhooks`.
 the same error of the same job again until the cooldown has passed. Each webhook has a
 cooldown of its own, and runs without an error are always reported to a webhook whose
 `trigger` includes them.
+
+The cooldown of a job ends early when a run succeeds: the next failure is reported again,
+whatever the `trigger`, and also by mail. A skipped run does not end it. A failure that no
+retry could deliver does not start a cooldown.
 
 ### Global Settings
 

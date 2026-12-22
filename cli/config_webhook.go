@@ -211,6 +211,9 @@ func (c *JobWebhookConfig) GetWebhookNames() []string {
 	return middlewares.ParseWebhookNames(c.Webhooks)
 }
 
+// webhookSetting gives code for all job types access to the webhooks value.
+func (c *JobWebhookConfig) webhookSetting() *string { return &c.Webhooks }
+
 // syncWebhookConfigs detects changes in label-defined webhooks and re-initializes
 // the webhook manager if needed (called during container update events).
 func (c *Config) syncWebhookConfigs(parsed *WebhookConfigs) {
@@ -305,18 +308,36 @@ type apiJob interface {
 func (c *Config) rebuildAllMiddlewares() {
 	c.sh.ResetMiddlewares()
 	c.buildSchedulerMiddlewares(c.sh)
-	wm := c.getWebhookManager()
-	// All jobs (including disabled/paused) need middleware updates.
-	// Use safe accessors that hold the scheduler's own lock to get a copy.
-	for _, j := range append(c.sh.GetActiveJobs(), c.sh.GetDisabledJobs()...) {
-		switch j := j.(type) {
-		case jobConfig:
-			j.ResetMiddlewares()
-			j.buildMiddlewares(c.logger, wm)
-			j.Use(c.sh.Middlewares()...)
-		case apiJob:
-			j.ResetMiddlewares(append(c.globalWebhookMiddlewares(j.GetName()), c.sh.Middlewares()...)...)
-		}
+	// All jobs (including disabled/paused) need middleware updates. One
+	// snapshot, so that a job paused or resumed meanwhile is not missed.
+	active, disabled, _ := c.sh.GetJobSnapshot()
+	for _, j := range append(active, disabled...) {
+		c.rebuildMiddlewares(j)
+	}
+}
+
+// rebuildMiddlewares replaces the middleware chain of a registered job in one
+// step. The caller holds c.mu.
+func (c *Config) rebuildMiddlewares(j core.Job) {
+	switch j := j.(type) {
+	case jobConfig:
+		j.buildMiddlewares(c.logger, c.getWebhookManager(), c.sh.Middlewares()...)
+	case apiJob:
+		j.ResetMiddlewares(append(c.globalWebhookMiddlewares(j.GetName()), c.sh.Middlewares()...)...)
+	}
+}
+
+// RefreshJobMiddlewares gives the job registered as name the current
+// middlewares. Whoever registers a job from BuildAPIJob calls it afterwards: a
+// reload in between updates the registered jobs only and misses this one.
+func (c *Config) RefreshJobMiddlewares(name string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.sh == nil {
+		return
+	}
+	if j := c.sh.GetAnyJob(name); j != nil {
+		c.rebuildMiddlewares(j)
 	}
 }
 

@@ -6,10 +6,12 @@ package middlewares
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -195,19 +197,25 @@ func (w *Webhook) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	// Before the trigger check: a webhook that reports only errors has to
+	// report the next one after a success.
+	w.Config.Dedup.endAfterSuccess(ctx)
+
 	// Check if we should notify based on trigger configuration
 	if !w.Config.ShouldNotify(ctx.Execution.Failed, ctx.Execution.Skipped) {
 		return err
 	}
 
 	// Check deduplication - suppress duplicate error notifications
-	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.shouldNotifyOn("webhook:"+w.Config.Name+":", ctx) {
+	channel := "webhook:" + w.Config.Name
+	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.shouldNotifyOn(channel, ctx) {
 		ctx.Logger.Debug(fmt.Sprintf("Webhook %q notification suppressed (duplicate within cooldown)", w.Config.Name))
 		return err
 	}
 
 	// Send webhook with retry logic
 	if webhookErr := w.sendWithRetry(ctx); webhookErr != nil {
+		w.Config.Dedup.release(channel, ctx)
 		ctx.Logger.Error("Webhook error", "webhook", w.Config.Name, "error", webhookErr)
 	}
 
@@ -237,7 +245,7 @@ func (w *Webhook) sendWithRetry(ctx *core.Context) error {
 			}
 		}
 
-		if err := w.send(ctx); err != nil {
+		if err := withoutURL(w.send(ctx)); err != nil {
 			lastErr = err
 			ctx.Logger.Debug(fmt.Sprintf("Webhook %q: attempt %d failed: %v", w.Config.Name, attempt+1, err))
 			continue
@@ -248,6 +256,16 @@ func (w *Webhook) sendWithRetry(ctx *core.Context) error {
 	}
 
 	return fmt.Errorf("all %d attempts failed, last error: %w", w.Config.RetryCount+1, lastErr)
+}
+
+// withoutURL reduces an error that names the URL of a request to the operation
+// and its cause: the path of a webhook URL is a secret for services such as
+// Slack, and the error is logged.
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("%s: %w", strings.ToLower(urlErr.Op), urlErr.Err)
+	}
+	return err
 }
 
 // send performs the actual HTTP request
@@ -309,7 +327,7 @@ func (w *Webhook) send(ctx *core.Context) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	ctx.Logger.Debug(fmt.Sprintf("Webhook %q sent successfully to %s", w.Config.Name, targetURL))
+	ctx.Logger.Debug(fmt.Sprintf("Webhook %q sent successfully", w.Config.Name))
 	return nil
 }
 

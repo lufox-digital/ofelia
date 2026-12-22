@@ -53,6 +53,9 @@ type Server struct {
 	persistStore *persist.Store
 	// buildJob builds the job of a create or update request; see JobBuilder.
 	buildJob JobBuilder
+	// jobRegistered is called with the name of a job that a create or update
+	// request registered; see SetJobRegisteredHook.
+	jobRegistered func(name string)
 	// nameReleased is called with the name of a deleted API job and whether
 	// it was paused, so the configuration can register a job of its own
 	// under that name.
@@ -74,6 +77,13 @@ var errNoJobBuilder = errors.New("job creation is not available: no job builder 
 // Without one, both are refused.
 func (s *Server) SetJobBuilder(b JobBuilder) {
 	s.buildJob = b
+}
+
+// SetJobRegisteredHook sets what runs after a create or update request
+// registered its job: a configuration reload between the JobBuilder and the
+// registration does not reach the job.
+func (s *Server) SetJobRegisteredHook(f func(name string)) {
+	s.jobRegistered = f
 }
 
 // SetNameReleasedHook sets what runs after an API job is deleted: an INI or
@@ -769,6 +779,14 @@ func (s *Server) buildAPIJobs(list []core.Job) []apiJob {
 	})
 }
 
+// encodeJob returns the definition of job as JSON. A reload changes the webhooks
+// of a registered job, so it is read under the configuration's lock.
+func (s *Server) encodeJob(job core.Job) json.RawMessage {
+	defer lockConfig(s.config)()
+	b, _ := json.Marshal(job)
+	return b
+}
+
 // buildAPIRemovedJobs is buildAPIJobs without the recent-run summary.
 // The removed tab shows a name, a type, a schedule and the last run;
 // nothing there reads recentRuns, so computing and marshaling the
@@ -805,7 +823,7 @@ func (s *Server) buildAPIJobList(list []core.Job, withRecentRuns bool, running f
 
 		nextRuns, prevRuns := s.computeRunTimes(job, now)
 		origin := s.jobOrigin(job.GetName())
-		cfgBytes, _ := json.Marshal(job)
+		cfgBytes := s.encodeJob(job)
 		jobs = append(jobs, apiJob{
 			User:       s.definedUser(job),
 			Name:       job.GetName(),
@@ -1075,6 +1093,7 @@ func (s *Server) createJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeJobAddError(w, err, "failed to create job", http.StatusBadRequest)
 		return
 	}
+	s.notifyRegistered(req.Name)
 	s.originsMu.Lock()
 	s.origins[req.Name] = requestOrigin(r)
 	s.rememberAPIUserLocked(req.Name, req.User)
@@ -1142,6 +1161,7 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		status = http.StatusCreated
 	}
+	s.notifyRegistered(req.Name)
 
 	s.originsMu.Lock()
 	s.origins[req.Name] = requestOrigin(r)
@@ -1152,6 +1172,12 @@ func (s *Server) updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		s.scheduler.Logger.Warn("persist updated job failed", "job", req.Name, "error", err)
 	}
 	w.WriteHeader(status)
+}
+
+func (s *Server) notifyRegistered(name string) {
+	if s.jobRegistered != nil {
+		s.jobRegistered(name)
+	}
 }
 
 // jobFromRequest builds the job a create or update request describes,

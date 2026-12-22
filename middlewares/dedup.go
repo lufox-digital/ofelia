@@ -6,6 +6,8 @@ package middlewares
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +55,7 @@ func (d *NotificationDedup) shouldNotifyOn(channel string, ctx *core.Context) bo
 		return true
 	}
 
-	key := channel + d.generateKey(ctx)
+	key := d.generateKey(ctx) + channel
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -71,19 +73,48 @@ func (d *NotificationDedup) shouldNotifyOn(channel string, ctx *core.Context) bo
 	return false
 }
 
-// generateKey creates a unique key for deduplication based on job name,
-// command, and error message. This ensures that different errors from
-// the same job or same errors from different jobs are tracked separately.
-func (d *NotificationDedup) generateKey(ctx *core.Context) string {
+// release takes back what shouldNotifyOn reserved for a notification that was
+// not delivered, so that the next failure is reported.
+func (d *NotificationDedup) release(channel string, ctx *core.Context) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.entries, d.generateKey(ctx)+channel)
+}
+
+// endAfterSuccess ends the cooldown of every error of the job, on all
+// channels, when its run succeeded: a failure after a success is news. A
+// skipped run says nothing about the job and ends nothing.
+func (d *NotificationDedup) endAfterSuccess(ctx *core.Context) {
+	if d == nil || ctx.Execution.Failed || ctx.Execution.Skipped {
+		return
+	}
+	prefix := d.jobKey(ctx)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	maps.DeleteFunc(d.entries, func(key string, _ time.Time) bool { return strings.HasPrefix(key, prefix) })
+}
+
+// jobKey identifies the job by name and command.
+func (d *NotificationDedup) jobKey(ctx *core.Context) string {
 	h := sha256.New()
 	h.Write([]byte(ctx.Job.GetName()))
 	h.Write([]byte(ctx.Job.GetCommand()))
+	return hex.EncodeToString(h.Sum(nil))
+}
 
+// generateKey creates a unique key for deduplication based on job name,
+// command, and error message. This ensures that different errors from
+// the same job or same errors from different jobs are tracked separately.
+// It starts with the jobKey, by which endAfterSuccess finds the entries.
+func (d *NotificationDedup) generateKey(ctx *core.Context) string {
+	h := sha256.New()
 	if ctx.Execution.Error != nil {
 		h.Write([]byte(ctx.Execution.Error.Error()))
 	}
-
-	return hex.EncodeToString(h.Sum(nil))
+	return d.jobKey(ctx) + hex.EncodeToString(h.Sum(nil))
 }
 
 // Cleanup removes expired entries from the deduplication map.

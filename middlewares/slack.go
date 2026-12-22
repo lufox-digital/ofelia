@@ -77,6 +77,7 @@ func (m *Slack) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	m.Dedup.endAfterSuccess(ctx)
 	shouldNotify := ctx.Execution.Failed || !boolVal(m.SlackOnlyOnError)
 	if shouldNotify {
 		// Check deduplication - suppress duplicate error notifications

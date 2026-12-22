@@ -202,6 +202,7 @@ func (m *Mail) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	m.Dedup.endAfterSuccess(ctx)
 	if !ctx.Execution.Failed && boolVal(m.MailOnlyOnError) {
 		return err
 	}
@@ -211,6 +212,7 @@ func (m *Mail) Run(ctx *core.Context) error {
 		return err
 	}
 	if mailErr := m.sendMail(ctx); mailErr != nil {
+		m.Dedup.release("", ctx)
 		ctx.Logger.Error(fmt.Sprintf("Mail error: %q", mailErr))
 	}
 	return err
