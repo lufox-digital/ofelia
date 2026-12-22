@@ -11,7 +11,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/lufox-digital/ofelia)](https://github.com/lufox-digital/ofelia/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/lufox-digital/ofelia)](go.mod)
 [![License](https://img.shields.io/github/license/lufox-digital/ofelia)](LICENSE)
-[![Container Image](https://img.shields.io/badge/ghcr.io-netresearch%2Fofelia-blue)](https://github.com/lufox-digital/ofelia/pkgs/container/ofelia)
+[![Container Image](https://img.shields.io/badge/ghcr.io-lufox--digital%2Fofelia-blue)](https://github.com/lufox-digital/ofelia/pkgs/container/ofelia)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11513/badge)](https://www.bestpractices.dev/projects/11513)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/lufox-digital/ofelia/badge)](https://securityscorecards.dev/viewer/?uri=github.com/lufox-digital/ofelia)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-3.0-4baaaa.svg)](CODE_OF_CONDUCT.md)
@@ -55,7 +55,7 @@ Label your Docker containers and let this Go-powered daemon handle the schedule.
 - Required only if using `job-compose` type
 - Must be available in the container's PATH or host system
 - The default image does not contain it; use the `-compose` image tags
-  (e.g. `ghcr.io/netresearch/ofelia:latest-compose`), which add the docker CLI
+  (e.g. `ghcr.io/lufox-digital/ofelia:latest-compose`), which add the docker CLI
   and the Compose plugin — see [Job Types](docs/jobs.md#image-for-compose-jobs)
 
 ### For local jobs only (job-local)
@@ -107,7 +107,7 @@ This fork is based off of [mcuadros/ofelia](https://github.com/mcuadros/ofelia).
 
 The easiest way to deploy **Ofelia** is using a container runtime like **Docker**.
 
-    docker pull ghcr.io/netresearch/ofelia
+    docker pull ghcr.io/lufox-digital/ofelia
 
 The image exposes a Docker health check so you can use `depends_on.condition: service_healthy` in Docker Compose.
 
@@ -372,7 +372,7 @@ docker run -it --rm \
     --label ofelia.web-address=":8081" \
     --label ofelia.enable-pprof="true" \
     --label ofelia.pprof-address="127.0.0.1:8080" \
-        ghcr.io/netresearch/ofelia:latest daemon
+        ghcr.io/lufox-digital/ofelia:latest daemon
 ```
 
 Labels format: `ofelia.<JOB_TYPE>.<JOB_NAME>.<JOB_PARAMETER>=<PARAMETER_VALUE>`.
@@ -415,7 +415,7 @@ file at the chosen location so no `command:` override is required:
 ```yaml
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     volumes:
       - ./ofelia.ini:/etc/ofelia/config.ini:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -454,7 +454,7 @@ string.
 version: "3"
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     depends_on:
       - nginx
     command: ["daemon", "-f", "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}"]

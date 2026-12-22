@@ -102,21 +102,23 @@ gh attestation verify <artifact> \
 
 ### Verify Container Image
 
-The image tag has no `v` prefix, while the release tag does — release `v0.28.0`
-publishes `ghcr.io/netresearch/ofelia:0.28.0`. Pasting the release tag here
+The image tag has no `v` prefix, while the release tag does — release `v1.2.1`
+is the image `ghcr.io/lufox-digital/ofelia:1.2.1`. Pasting the release tag here
 fails with a manifest-not-found error rather than a signature error.
 
+For a release after 1.2.1, where `<version>` is the image tag:
+
 ```bash
-cosign verify ghcr.io/netresearch/ofelia:0.28.0 \
+cosign verify ghcr.io/lufox-digital/ofelia:<version> \
   --certificate-identity-regexp "^https://github\.com/lufox-digital/\.github/\.github/workflows/release-go-app\.yml@" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 
-gh attestation verify oci://ghcr.io/netresearch/ofelia:0.28.0 \
+gh attestation verify oci://ghcr.io/lufox-digital/ofelia:<version> \
   --repo lufox-digital/ofelia \
   --signer-workflow lufox-digital/.github/.github/workflows/release-go-app.yml
 ```
 
-Releases and images published before the organisation rename (2026-12-04) are signed with the old identity `https://github.com/netresearch/…`, so the commands above reject them; this includes the images still served from `ghcr.io/netresearch/` until GitHub has moved the packages. Do not widen the patterns to the old name: `netresearch` now belongs to another organisation. Verify such an artifact against the immutable IDs of this repository (`497944124`) and of our organisation (`151247`) and a signing time before the rename instead (tested on 2026-12-04 with gh 2.106.0 on an image signed on 2026-11-16):
+Releases and images published before the organisation rename (2026-12-04) are signed with the old identity `https://github.com/netresearch/…`, so the commands above reject them; this includes every image up to 1.2.1 under `ghcr.io/netresearch/ofelia` and the copies of some of them under `ghcr.io/lufox-digital/ofelia`. The copies have no cosign signature; the check below reads the attestation of the image digest and works for both names. Do not widen the patterns to the old name: `netresearch` now belongs to another organisation. Verify such an artifact against the immutable IDs of this repository (`497944124`) and of our organisation (`151247`) and a signing time before the rename instead (tested on 2026-12-04 with gh 2.106.0 on an image signed on 2026-11-16):
 
 ```bash
 set -o pipefail

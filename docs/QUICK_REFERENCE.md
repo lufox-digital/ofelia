@@ -280,7 +280,7 @@ save-only-on-error = false      # Save all executions
 version: "3.8"
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     depends_on:
       - app
     command: daemon --docker-events
@@ -393,7 +393,7 @@ docker restart ofelia
 # Enable events instead of polling
 docker run -d --name ofelia \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
-  ghcr.io/netresearch/ofelia:latest daemon --docker-events
+  ghcr.io/lufox-digital/ofelia:latest daemon --docker-events
 ```
 
 ### High CPU Usage
@@ -515,7 +515,7 @@ delete = true
 version: '3.8'
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
@@ -531,7 +531,7 @@ services:
 version: '3.8'
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     command: daemon --config=/etc/ofelia/config.ini
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -556,7 +556,7 @@ services:
 version: '3.8'
 services:
   ofelia:
-    image: ghcr.io/netresearch/ofelia:latest
+    image: ghcr.io/lufox-digital/ofelia:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
