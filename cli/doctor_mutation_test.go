@@ -307,7 +307,7 @@ func TestCheckConfiguration_NoRemovedOptions(t *testing.T) {
 	for _, check := range report.Checks {
 		if check.Name == "Removed Options" {
 			assert.Equal(t, statusPass, check.Status)
-			assert.Contains(t, check.Message, "No removed options")
+			assert.Contains(t, check.Message, "No removed options in the config file or environment")
 			foundCheck = true
 		}
 	}

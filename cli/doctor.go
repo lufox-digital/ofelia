@@ -166,6 +166,10 @@ func (c *DoctorCommand) Execute(_ []string) error {
 
 // checkConfiguration validates configuration file
 func (c *DoctorCommand) checkConfiguration(report *DoctorReport) {
+	// Before the file: a daemon configured by labels and environment has none.
+	environment := removedEnvironment()
+	reportRemovedOptions(report, environment)
+
 	// Check file exists and is readable
 	if _, err := os.Stat(c.ConfigFile); err != nil {
 		if os.IsNotExist(err) {
@@ -241,29 +245,29 @@ func (c *DoctorCommand) checkConfiguration(report *DoctorReport) {
 		Message:  fmt.Sprintf("%d job(s) configured", jobCount),
 	})
 
-	checkRemovedOptions(report, append(removedEnvironment(), conf.removedOptions...))
-}
-
-// checkRemovedOptions reports every removed option that is still set. The
-// report is unhealthy then: what the option asked for does not happen.
-func checkRemovedOptions(report *DoctorReport, uses []removedOptionUse) {
-	if len(uses) == 0 {
+	reportRemovedOptions(report, conf.removedOptions)
+	if len(environment)+len(conf.removedOptions) == 0 {
 		report.Checks = append(report.Checks, CheckResult{
 			Category: categoryConfiguration,
 			Name:     "Removed Options",
 			Status:   statusPass,
-			Message:  "No removed options in use",
+			Message:  "No removed options in the config file or environment",
 		})
-		return
 	}
-	report.Healthy = false
+}
+
+// reportRemovedOptions adds a failed check for every removed option that is
+// still set. The report is unhealthy then: what the option asked for does not
+// happen.
+func reportRemovedOptions(report *DoctorReport, uses []removedOptionUse) {
 	for _, u := range uses {
+		report.Healthy = false
 		report.Checks = append(report.Checks, CheckResult{
 			Category: categoryConfiguration,
 			Name:     "Removed Option",
 			Status:   statusFail,
 			Message:  fmt.Sprintf("'%s' (%s) was removed in %s and is ignored", u.option.name, u.where, u.option.removedIn),
-			Hints:    []string{u.remedy(), "Migration guide: " + u.option.guide()},
+			Hints:    []string{u.option.migration, "Migration guide: " + u.option.guide()},
 		})
 	}
 }

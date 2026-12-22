@@ -1393,15 +1393,18 @@ When enabled, strict validation provides:
 |---------|-----------------------|-------------|
 | `slack-webhook` | `[global]`, job sections, container labels | A `[webhook "name"]` section with `preset = slack`, named in `webhook-webhooks` (`[global]`) or `webhooks` (job) |
 | `slack-only-on-error` | `[global]`, job sections, container labels | `trigger = error` for `true`, `trigger = always` for `false` or unset, in the `[webhook "name"]` section |
-| `poll-interval` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval` |
+| `poll-interval`, not `0` | `[docker]` | `config-poll-interval` and `polling-fallback`; with `events = false` also `docker-poll-interval` |
+| `poll-interval = 0` | `[docker]` | None: it had no effect, delete it |
 | `no-poll = true` | `[docker]` | `docker-poll-interval = 0` and `polling-fallback = 0` |
+| `no-poll = false` | `[docker]` | None: it had no effect, delete it |
 | `--docker-poll-interval`, `OFELIA_POLL_INTERVAL` | daemon | as for `poll-interval`, in the `[docker]` section |
 | `--docker-no-poll`, `OFELIA_DOCKER_NO_POLL` | daemon | as for `no-poll`, in the `[docker]` section |
 
 A removed option in the INI file, in a container label or in the environment is
 ignored, and an error in the log names the option, the place where it is set and
-its replacement. The jobs keep running. `ofelia doctor` fails while one is set;
-`ofelia validate` logs the same error and accepts the file, as for an unknown key.
+its replacement. The jobs keep running. `ofelia doctor` fails while the INI file or the
+environment sets one; it does not read container labels, for which the log of the
+daemon is the place to look. `ofelia validate` logs the same error and accepts the file, as for an unknown key.
 A removed command-line flag stops the daemon at start with the same information.
 A change of the `[docker]` settings needs a restart of the daemon; a webhook is applied
 when the INI file is reloaded.

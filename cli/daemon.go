@@ -130,10 +130,12 @@ func (c *DaemonCommand) boot() (err error) {
 	logRemovedOptions(c.Logger, removedEnvironment())
 
 	// Always try to read the config file, as there are options such as globals or some tasks that can be specified there and not in docker
-	config, err := buildFromFile(c.ConfigFile, c.Logger, scheduleStateFor(c.StateFile))
+	loggedRemoved := removedOptionLog{}
+	config, err := buildFromFileLogging(c.ConfigFile, c.Logger, scheduleStateFor(c.StateFile), loggedRemoved)
 	if err != nil {
 		c.Logger.Warn(fmt.Sprintf("Could not load config file %q: %v", c.ConfigFile, err))
 		config = fallbackConfig(c.Logger, c.ConfigFile, scheduleStateFor(c.StateFile))
+		config.loggedINI = loggedRemoved
 		c.configUnreadable = configMayExist(c.ConfigFile)
 	}
 	config.levelVar = c.LevelVar

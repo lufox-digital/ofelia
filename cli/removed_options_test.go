@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,10 +112,10 @@ func assertINIMessages(t *testing.T, h *test.Handler, of string) {
 	t.Helper()
 	messages := removedMessages(h)
 	require.Len(t, messages, 9)
-	requireMessage(t, messages, "'slack-webhook' ([global]"+of+")", "removed in v2.0.0", "ignored", "preset = slack", "webhook-webhooks", "restart the daemon", guideURL)
+	requireMessage(t, messages, "'slack-webhook' ([global]"+of+")", "removed in v2.0.0", "ignored", "preset = slack", "webhook-webhooks", guideURL)
 	requireMessage(t, messages, "'slack-only-on-error' ([global]"+of+")", "removed in v2.0.0", "trigger = error")
-	requireMessage(t, messages, "'poll-interval' ([docker]"+of+")", "removed in v2.0.0", "config-poll-interval", "polling-fallback", "docker-poll-interval")
-	requireMessage(t, messages, "'no-poll' ([docker]"+of+")", "removed in v2.0.0", "docker-poll-interval = 0", "polling-fallback = 0")
+	requireMessage(t, messages, "'poll-interval' ([docker]"+of+")", "removed in v2.0.0", "config-poll-interval", "polling-fallback", "docker-poll-interval", "If it was 0, delete it")
+	requireMessage(t, messages, "'no-poll' ([docker]"+of+")", "removed in v2.0.0", "docker-poll-interval = 0", "polling-fallback = 0", "if it was false, delete it")
 	for _, section := range []string{`[job-exec "e"]`, `[job-run "r"]`, `[job-local "l"]`, `[job-service-run "s"]`} {
 		requireMessage(t, messages, "'slack-webhook' ("+section+of+")")
 	}
@@ -203,6 +204,56 @@ func TestRemovedOptions_INIReload(t *testing.T) {
 	requireMessage(t, removedMessages(h), "'slack-webhook' ([global] of "+path+")")
 }
 
+// A reload that keeps failing is tried again on every poll. It names a removed
+// option once, and again only after the file loaded without it.
+func TestRemovedOptions_FailingReloadReportsOnce(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.ini")
+	good := "[global]\nlog-level = info\n"
+	// Strict validation refuses the schedule after the keys were read.
+	broken := "[global]\nenable-strict-validation = true\nslack-webhook = " + slackURL + "\nslack-only-on-error = true\n" +
+		"[job-local \"l\"]\nschedule = nonsense\ncommand = true\n"
+	require.NoError(t, os.WriteFile(path, []byte(good), 0o600))
+	logger, h := test.NewTestLoggerWithHandler()
+	cfg, err := BuildFromFile(path, logger)
+	require.NoError(t, err)
+	cfg.dockerHandler = &DockerHandler{}
+	cfg.sh = core.NewScheduler(logger)
+	load := func(body string) error {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		cfg.configModTime = time.Time{}
+		return cfg.iniConfigUpdate()
+	}
+
+	require.Error(t, load(broken))
+	require.Error(t, load(broken))
+	messages := removedMessages(h)
+	require.Len(t, messages, 2, "one message per option")
+	requireMessage(t, messages, "'slack-webhook' ([global] of "+path+")")
+	requireMessage(t, messages, "'slack-only-on-error' ([global] of "+path+")")
+
+	require.NoError(t, load(good))
+	require.Error(t, load(broken))
+	assert.Len(t, removedMessages(h), 4, "the options are back after a load without them")
+}
+
+// A file that does not load at boot still names its removed options, and the
+// polls that try it again do not repeat them.
+func TestRemovedOptions_FailingBootReportsOnce(t *testing.T) {
+	// Not parallel: replaces newDockerHandler.
+	stubContainers(t)
+	path := filepath.Join(t.TempDir(), "config.ini")
+	require.NoError(t, os.WriteFile(path, []byte("[global]\nenable-strict-validation = true\nslack-webhook = "+slackURL+
+		"\n[job-local \"l\"]\nschedule = nonsense\ncommand = true\n"), 0o600))
+	logger, h := test.NewTestLoggerWithHandler()
+	cmd := &DaemonCommand{ConfigFile: path, Logger: logger, LevelVar: &slog.LevelVar{}}
+	require.NoError(t, cmd.boot())
+	requireMessage(t, removedMessages(h), "'slack-webhook' ([global] of "+path+")")
+	require.Error(t, cmd.config.iniConfigUpdate())
+	assert.Len(t, removedMessages(h), 1)
+}
+
 func TestRemovedOptions_Labels(t *testing.T) {
 	t.Parallel()
 	service := DockerContainerInfo{
@@ -257,6 +308,10 @@ func TestRemovedOptions_Labels(t *testing.T) {
 	messages = removedMessages(h)
 	require.Len(t, messages, 6, "a new container is reported")
 	assert.Contains(t, messages[5], `"worker2"`)
+
+	cfg.dockerContainersUpdate([]DockerContainerInfo{service})
+	cfg.dockerContainersUpdate([]DockerContainerInfo{service, worker, second})
+	assert.Len(t, removedMessages(h), 6, "a restarted container is not reported again")
 }
 
 // stubContainers replaces the Docker handler with one that lists containers.
@@ -324,9 +379,22 @@ func TestRemovedOptions_Doctor(t *testing.T) {
 		assert.Contains(t, got[i].Message, want.message)
 		require.Len(t, got[i].Hints, 2)
 		assert.Contains(t, got[i].Hints[0], want.hint)
-		assert.Contains(t, got[i].Hints[0], "restart the daemon")
 		assert.Contains(t, got[i].Hints[1], guideURL)
 	}
+}
+
+// Without a config file the environment is the only place to check.
+func TestRemovedOptions_DoctorWithoutConfigFile(t *testing.T) {
+	t.Setenv("OFELIA_DOCKER_NO_POLL", "true")
+	report := &DoctorReport{Healthy: true}
+	(&DoctorCommand{ConfigFile: filepath.Join(t.TempDir(), "none.ini"), Logger: test.NewTestLogger()}).checkConfiguration(report)
+	var messages []string
+	for _, c := range report.Checks {
+		if c.Name == "Removed Option" {
+			messages = append(messages, c.Message)
+		}
+	}
+	requireMessage(t, messages, "'no-poll' (environment variable OFELIA_DOCKER_NO_POLL) was removed in v2.0.0")
 }
 
 func TestRemovedFlagError(t *testing.T) {

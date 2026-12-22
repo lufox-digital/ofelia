@@ -162,9 +162,10 @@ type Config struct {
 	WebhookConfigs *WebhookConfigs
 	// removedOptions are the removed options this config was parsed with.
 	removedOptions []removedOptionUse
-	// removedLabels names the removed options of the last label read, so
-	// that the next read does not log them again.
-	removedLabels []string
+	// loggedINI and loggedLabels are the removed options already logged from
+	// the INI file and from container labels.
+	loggedINI    removedOptionLog
+	loggedLabels removedOptionLog
 }
 
 // RLock takes the read lock that guards the job maps, for a reader on
@@ -458,6 +459,13 @@ func BuildFromFile(filename string, logger *slog.Logger) (*Config, error) {
 // buildFromFile is BuildFromFile for a caller that knows whether a state file
 // is configured; a Compose project that needs one is rejected without it.
 func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode) (*Config, error) {
+	return buildFromFileLogging(filename, logger, state, removedOptionLog{})
+}
+
+// buildFromFileLogging is buildFromFile for a caller that reads the file more
+// than once: it logs a removed option only if it is not in logged, and adds it
+// there also when the file does not load.
+func buildFromFileLogging(filename string, logger *slog.Logger, state scheduleStateMode, logged removedOptionLog) (*Config, error) {
 	files, err := resolveConfigFiles(filename)
 	if err != nil {
 		return nil, err
@@ -465,6 +473,7 @@ func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode
 
 	c := NewConfig(logger)
 	c.scheduleState = state
+	c.loggedINI = logged
 	var latest time.Time
 
 	for _, f := range files {
@@ -503,7 +512,10 @@ func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode
 func (c *Config) reportUnusedKeys(logger *slog.Logger, filename string, res *parseResult) {
 	removed := res.takeRemovedOptions(filename)
 	c.removedOptions = append(c.removedOptions, removed...)
-	logRemovedOptions(logger, removed)
+	if c.loggedINI == nil && len(removed) > 0 {
+		c.loggedINI = removedOptionLog{}
+	}
+	logRemovedOptions(logger, c.loggedINI.unseen(removed))
 	logUnknownKeyWarnings(logger, filename, res)
 }
 
@@ -1667,10 +1679,16 @@ func (c *Config) iniConfigUpdate() error {
 	}
 	c.logger.Debug(fmt.Sprintf("reloading config files from %s", strings.Join(files, ", ")))
 
-	parsed, err := buildFromFile(c.configPath, c.logger, c.scheduleState)
+	if c.loggedINI == nil {
+		c.loggedINI = removedOptionLog{}
+	}
+	parsed, err := buildFromFileLogging(c.configPath, c.logger, c.scheduleState, c.loggedINI)
 	if err != nil {
 		return err
 	}
+	// An option that is gone from the file is logged again if it comes back.
+	c.loggedINI = removedOptionLog{}
+	c.loggedINI.unseen(parsed.removedOptions)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

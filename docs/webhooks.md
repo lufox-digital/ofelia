@@ -843,6 +843,48 @@ command = /run-task.sh
 webhooks = slack
 ```
 
+### A job with its own slack-only-on-error
+
+A webhook section has one `trigger`. If a job overrode the global
+`slack-only-on-error`, define one webhook per trigger, leave `webhook-webhooks` unset and
+name the webhook in each job. A second webhook in addition to a global one would send
+two messages for a failed run:
+
+```ini
+; before:
+;   [global]
+;   slack-webhook = https://hooks.slack.com/services/<id>/<secret>
+;   slack-only-on-error = true
+;   [job-exec "report"]
+;   slack-only-on-error = false
+[webhook "slack-errors"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = error
+
+[webhook "slack-always"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = always
+
+[job-exec "backup"]
+schedule = @daily
+container = postgres
+command = /backup.sh
+webhooks = slack-errors
+
+[job-exec "report"]
+schedule = @daily
+container = myapp
+command = /report.sh
+webhooks = slack-always
+```
+
+Jobs created through the web API send only the webhooks of `webhook-webhooks`, so
+without it they send none.
+
 ### With container labels
 
 The webhook is defined on the service container, also for a job of another

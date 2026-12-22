@@ -4,9 +4,10 @@
   `OFELIA_POLL_INTERVAL`, `--docker-no-poll` and `OFELIA_DOCKER_NO_POLL`. In an INI
   file, a container label or the environment, a removed option is ignored: the
   jobs keep running, an error in the log names the option, its place and its
-  replacement, and `ofelia doctor` fails. A removed flag stops the daemon at
-  start; both flags had no effect in v1.x. A change of the `[docker]` settings needs a restart.
-  Migration:
+  replacement. `ofelia doctor` fails if the INI file or the environment sets
+  one; it does not check container labels. A removed flag stops the daemon at
+  start; both flags had no effect in v1.x. A change of the `[docker]` settings
+  needs a restart. Migration:
 
   - `slack-webhook = https://hooks.slack.com/services/T0/B0/XXX` in `[global]`
     becomes `webhook-webhooks = slack` in `[global]` and a section
@@ -19,6 +20,7 @@
     `docker-poll-interval = 30s`.
   - `no-poll = true` becomes `docker-poll-interval = 0` and `polling-fallback = 0`
     in `[docker]`.
+  - `poll-interval = 0` and `no-poll = false` had no effect; delete them.
 
   A job's `webhooks` add to the global ones; a job's `slack-webhook` replaced the
   global one. See

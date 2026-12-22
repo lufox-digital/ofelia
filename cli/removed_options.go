@@ -56,15 +56,16 @@ var removedOptions = []removedOption{
 		flag:      "docker-poll-interval",
 		env:       "OFELIA_POLL_INTERVAL",
 		removedIn: removedInV2,
-		migration: "Set config-poll-interval and polling-fallback in the [docker] section, " +
-			"and with events = false also docker-poll-interval",
+		migration: "If it was 0, delete it. Otherwise set config-poll-interval and polling-fallback to its value " +
+			"in the [docker] section, with events = false also docker-poll-interval, and restart the daemon",
 	},
 	{
 		name:      "no-poll",
 		flag:      "docker-no-poll",
 		env:       "OFELIA_DOCKER_NO_POLL",
 		removedIn: removedInV2,
-		migration: "Set docker-poll-interval = 0 and polling-fallback = 0 in the [docker] section",
+		migration: "If it was true, set docker-poll-interval = 0 and polling-fallback = 0 in the [docker] section " +
+			"and restart the daemon; if it was false, delete it",
 	},
 }
 
@@ -78,13 +79,7 @@ type removedOptionUse struct {
 // for slack-webhook is a credential.
 func (u removedOptionUse) String() string {
 	return fmt.Sprintf("Option '%s' (%s) was removed in %s and is ignored. %s. See %s",
-		u.option.name, u.where, u.option.removedIn, u.remedy(), u.option.guide())
-}
-
-// remedy is what the operator has to do. A reload applies neither the [docker]
-// settings nor the first webhook of a running daemon, so it needs a restart.
-func (u removedOptionUse) remedy() string {
-	return u.option.migration + ", then restart the daemon"
+		u.option.name, u.where, u.option.removedIn, u.option.migration, u.option.guide())
 }
 
 // findRemovedOption looks up a configuration key the way the decoder matches
@@ -134,6 +129,22 @@ func logRemovedOptions(logger *slog.Logger, uses []removedOptionUse) {
 	}
 }
 
+// removedOptionLog remembers the uses that were logged, so that reading the
+// same configuration again does not repeat them.
+type removedOptionLog map[removedOptionUse]struct{}
+
+// unseen returns the uses that are not in l yet and adds them.
+func (l removedOptionLog) unseen(uses []removedOptionUse) []removedOptionUse {
+	var added []removedOptionUse
+	for _, u := range uses {
+		if _, seen := l[u]; !seen {
+			l[u] = struct{}{}
+			added = append(added, u)
+		}
+	}
+	return added
+}
+
 // takeRemovedOptions moves the removed options out of the unknown keys of a
 // parsed INI file, so that they are not reported as typos as well.
 func (r *parseResult) takeRemovedOptions(filename string) []removedOptionUse {
@@ -162,18 +173,14 @@ func (r *parseResult) takeRemovedOptions(filename string) []removedOptionUse {
 }
 
 // reportRemovedLabels logs the removed options found in container labels.
-// Labels are read again on every container event and poll, so only a label
-// that the previous read did not have is logged.
+// Labels are read again on every container event and poll, so each label of a
+// container is logged once while the daemon runs, also when the container
+// stops and starts again.
 func (c *Config) reportRemovedLabels(uses []removedOptionUse) {
-	seen := make([]string, 0, len(uses))
-	var added []removedOptionUse
-	for _, u := range uses {
-		seen = append(seen, u.where)
-		if !slices.Contains(c.removedLabels, u.where) {
-			added = append(added, u)
-		}
+	if c.loggedLabels == nil {
+		c.loggedLabels = removedOptionLog{}
 	}
-	c.removedLabels = seen
+	added := c.loggedLabels.unseen(uses)
 	slices.SortFunc(added, func(a, b removedOptionUse) int { return strings.Compare(a.where, b.where) })
 	logRemovedOptions(c.logger, added)
 }
