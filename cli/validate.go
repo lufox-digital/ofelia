@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -116,6 +119,7 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 	applyConfigDefaults(c)
 	refused, failing := c.checkJobs()
 	loaded := !c.Global.EnableStrictValidation || len(findings) == 0
+	startErrs := c.startErrors()
 
 	var groups []error
 	if rejected := c.rejectedComposeProjects(); len(rejected) > 0 {
@@ -128,6 +132,7 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 	if len(failing) > 0 {
 		groups = append(groups, everyRunFails(failing, loaded))
 	}
+	groups = append(groups, startGroups(startErrs, findings)...)
 
 	if !loaded {
 		groups = append(groups, fmt.Errorf(
@@ -136,7 +141,7 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 	}
 	var tolerated, enforced config.ValidationErrors
 	for _, f := range findings {
-		if c.daemonTolerates(f, logLevelStops) && !concernsJob(f, refused) && !concernsJob(f, failing) {
+		if daemonTolerates(f, startErrs, logLevelStops) && !concernsJob(f, refused) && !concernsJob(f, failing) {
 			tolerated = append(tolerated, f)
 		} else {
 			enforced = append(enforced, f)
@@ -162,6 +167,18 @@ func everyRunFails(failing map[string]error, loaded bool) error {
 	return fmt.Errorf("%w (the daemon schedules them): %s", errEveryRunFails, jobReasons(failing))
 }
 
+// startGroups returns an error for each of startErrs, without those of a
+// setting that the validator reports in findings.
+func startGroups(startErrs []startError, findings config.ValidationErrors) []error {
+	var groups []error
+	for _, e := range startErrs {
+		if !slices.ContainsFunc(findings, func(f config.ValidationError) bool { return f.Field == e.setting }) {
+			groups = append(groups, fmt.Errorf("the daemon does not start, unless a flag or environment variable changes this: %w", e.err))
+		}
+	}
+	return groups
+}
+
 // concernsJob reports whether f is an error in a setting of one of jobs.
 func concernsJob(f config.ValidationError, jobs map[string]error) bool {
 	for job := range jobs {
@@ -175,22 +192,72 @@ func concernsJob(f config.ValidationError, jobs map[string]error) bool {
 
 // daemonTolerates reports whether the daemon starts in spite of f when strict
 // validation is off. It then does not look for such an error itself; what
-// counts is whether a server that [global] enables can start. Flags and
-// environment variables of the daemon are not known here.
-func (c *Config) daemonTolerates(f config.ValidationError, logLevelStops bool) bool {
-	g := &c.Global
-	switch f.Field {
-	case "log-level":
+// counts is whether it can start.
+func daemonTolerates(f config.ValidationError, startErrs []startError, logLevelStops bool) bool {
+	if f.Field == "log-level" {
 		return !logLevelStops
-	case "web-address":
-		return !g.EnableWeb || canListenOn(g.WebAddr)
-	case "pprof-address":
-		return !g.EnablePprof || canListenOn(g.PprofAddr)
-	case "web-password-hash":
-		return !g.EnableWeb || !g.WebAuthEnabled
-	default:
-		return true
 	}
+	return !slices.ContainsFunc(startErrs, func(e startError) bool { return f.Field == e.setting })
+}
+
+// startError is an error in a [global] setting that keeps the daemon from
+// starting. setting is empty for an error in more than one.
+type startError struct {
+	setting string
+	err     error
+}
+
+// errListenAddress reports an address of the web UI or of pprof that cannot be
+// bound.
+var errListenAddress = errors.New("invalid listen address")
+
+// errSharedPort reports that the web UI and pprof cannot both be bound.
+var errSharedPort = errors.New("web-address and pprof-address use the same port")
+
+// startErrors returns why the daemon does not start the web UI and pprof with
+// these settings, and so does not start at all: the checks of
+// DaemonCommand.buildWebAuthConfig and the addresses that it binds. Flags and
+// environment variables of the daemon are not known here.
+func (c *Config) startErrors() []startError {
+	var errs []startError
+	g := &c.Global
+	webAddr, pprofAddr := cmp.Or(g.WebAddr, defaultWebAddr), cmp.Or(g.PprofAddr, defaultPprofAddr)
+	if g.EnableWeb && g.WebAuthEnabled {
+		if g.WebUsername == "" {
+			errs = append(errs, startError{"web-username", ErrWebAuthUsername})
+		}
+		if g.WebPasswordHash == "" {
+			errs = append(errs, startError{"web-password-hash", ErrWebAuthPassword})
+		}
+	}
+	webBinds := g.EnableWeb && canListenOn(webAddr)
+	if g.EnableWeb && !webBinds {
+		errs = append(errs, startError{"web-address", fmt.Errorf("%w: web-address = %s", errListenAddress, webAddr)})
+	}
+	pprofBinds := g.EnablePprof && canListenOn(pprofAddr)
+	if g.EnablePprof && !pprofBinds {
+		errs = append(errs, startError{"pprof-address", fmt.Errorf("%w: pprof-address = %s", errListenAddress, pprofAddr)})
+	}
+	if webBinds && pprofBinds && sharePort(webAddr, pprofAddr) {
+		errs = append(errs, startError{"", fmt.Errorf("%w: %s and %s", errSharedPort, webAddr, pprofAddr)})
+	}
+	return errs
+}
+
+// sharePort reports whether a and b, which canListenOn accepts, cannot both be
+// bound: they have the same port and host, or one host stands for all
+// addresses. Only Linux is known to refuse the second case.
+func sharePort(a, b string) bool {
+	hostA, portA, _ := net.SplitHostPort(a)
+	hostB, portB, _ := net.SplitHostPort(b)
+	numberA, _ := net.DefaultResolver.LookupPort(context.Background(), "tcp", portA)
+	numberB, _ := net.DefaultResolver.LookupPort(context.Background(), "tcp", portB)
+	// Port 0 takes any free port.
+	if numberA != numberB || numberA == 0 {
+		return false
+	}
+	all := func(host string) bool { return host == "" || host == "::" }
+	return hostA == hostB || runtime.GOOS == "linux" && (all(hostA) || all(hostB))
 }
 
 // canListenOn reports whether addr has the form net.Listen accepts, which
