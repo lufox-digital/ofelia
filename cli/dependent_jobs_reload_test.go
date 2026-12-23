@@ -208,28 +208,30 @@ func TestSharedOnFailureJob_WithNoOverlap(t *testing.T) {
 	t.Parallel()
 	skipWithoutUnixTools(t)
 	logger, handler := test.NewTestLoggerWithHandler()
+	release := filepath.Join(t.TempDir(), "release")
 	c, err := BuildFromString("[job-local \"a\"]\nschedule = @triggered\ncommand = false\non-failure = alert\n"+
 		"[job-local \"b\"]\nschedule = @triggered\ncommand = false\non-failure = alert\n"+
-		"[job-local \"alert\"]\nschedule = @triggered\ncommand = sleep 1\nno-overlap = true\n", logger)
+		"[job-local \"alert\"]\nschedule = @triggered\nno-overlap = true\n"+
+		"command = sh -c \"while [ ! -e "+release+" ]; do sleep 0.05; done\"\n", logger)
 	require.NoError(t, err)
 	c.dockerHandler = &DockerHandler{}
 	c.sh = core.NewScheduler(logger)
 	c.buildSchedulerMiddlewares(c.sh)
 	c.registerAllJobs()
 	startScheduler(t, c)
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 
-	require.NoError(t, c.sh.RunJob(context.Background(), "a"))
-	require.NoError(t, c.sh.RunJob(context.Background(), "b"))
 	alert := c.LocalJobs["alert"]
-	require.Eventually(t, func() bool { return len(alert.GetHistory()) == 2 }, 10*time.Second, 10*time.Millisecond)
-	skipped := 0
-	for _, e := range alert.GetHistory() {
-		if e.Skipped {
-			skipped++
-		}
-	}
-	assert.Equal(t, 1, skipped)
-	assert.True(t, handler.HasWarning("a run that another job started was skipped"))
+	require.NoError(t, c.sh.RunJob(context.Background(), "a"))
+	require.Eventually(t, func() bool { return alert.Running() == 1 }, 30*time.Second, time.Millisecond)
+	require.NoError(t, c.sh.RunJob(context.Background(), "b"))
+	require.Eventually(t, func() bool { return handler.HasWarning("a run that another job started was skipped") }, 30*time.Second, time.Millisecond)
+	require.Len(t, alert.GetHistory(), 1)
+	assert.True(t, alert.GetHistory()[0].Skipped)
+
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	require.Eventually(t, func() bool { return len(alert.GetHistory()) == 2 }, 30*time.Second, time.Millisecond)
+	assert.False(t, alert.GetHistory()[1].Skipped)
 }
 
 // A job that a reload adds and that names an on-failure job which another job

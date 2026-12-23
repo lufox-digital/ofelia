@@ -60,12 +60,20 @@ echo "attempt $n"
 	if n := lines("e2e-retry-manual"); n != 3 {
 		t.Errorf("the manual job ran %d times, want 3", n)
 	}
-	saved, err := filepath.Glob(filepath.Join(reports, "*.stdout.log"))
-	if err != nil || len(saved) != 1 {
-		t.Fatalf("saved reports: %v, %v; want one", saved, err)
+	// The report is written after the last attempt has ended.
+	report := func() string {
+		saved, _ := filepath.Glob(filepath.Join(reports, "*.stdout.log"))
+		var out strings.Builder
+		for _, path := range saved {
+			data, _ := os.ReadFile(path)
+			out.Write(data)
+		}
+		return strings.TrimSpace(out.String())
 	}
-	if out, _ := os.ReadFile(saved[0]); strings.TrimSpace(string(out)) != "attempt 3" {
-		t.Errorf("the report holds %q, want the output of the last attempt", out)
+	for deadline := time.Now().Add(15 * time.Second); report() != "attempt 3"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the reports hold %q, want one with the output of the last attempt", report())
+		}
 	}
 	waitForSamples(t, daemon, addr, map[string]float64{
 		"ofelia_job_retries_total":             4,

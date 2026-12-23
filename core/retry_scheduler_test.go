@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/netresearch/ofelia/core/domain"
+	"github.com/netresearch/ofelia/test"
 )
 
 // attemptJob calls run with the number of the attempt, from 1.
@@ -210,12 +211,13 @@ func TestScheduler_EndDuringRetryWait(t *testing.T) {
 			recorder, report := &retryRecorder{}, &reportMiddleware{}
 			j := &inheritingJob{attemptJob: waitingJob()}
 			j.Use(report)
-			s := NewSchedulerWithOptions(slog.New(slog.DiscardHandler), recorder, 0)
+			logger, handler := test.NewTestLoggerWithHandler()
+			s := NewSchedulerWithOptions(logger, recorder, 0)
 			require.NoError(t, s.AddJob(j))
 			require.NoError(t, s.Start())
 			t.Cleanup(func() { _ = s.StopWithTimeout(5 * time.Second) })
 			require.NoError(t, s.RunJob(context.Background(), j.Name))
-			require.Eventually(t, func() bool { return j.attempts.Load() == 1 }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return handler.HasWarning("Job failed, retrying") }, 30*time.Second, time.Millisecond)
 
 			assert.EqualValues(t, 1, j.Running(), "the wait belongs to the run")
 			running, _ := recorder.snapshot()
