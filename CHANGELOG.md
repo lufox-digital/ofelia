@@ -64,7 +64,8 @@ Read **Removed** and **Changed** and the upgrade note on `default-user` under
   commas never matched. A job with such a schedule is not scheduled, its error
   is logged and the health check lists it; with `enable-strict-validation` the
   configuration does not load. Write `*` or the range you meant, such as
-  `0 0-5 * * *`. `ofelia doctor` of the new version finds these schedules
+  `0 0-5 * * *`. `ofelia doctor` of the new version finds these schedules in the
+  INI file, not in container labels
   ([#1052](https://github.com/lufox-digital/ofelia/pull/1052)).
 - Update go-cron from 0.19.0 to
   [0.20.0](https://github.com/lufox-digital/go-cron/releases/tag/v0.20.0). An
@@ -111,10 +112,13 @@ Read **Removed** and **Changed** and the upgrade note on `default-user` under
   them too, but a refused `job-compose` only when its general validation finds
   nothing else. That validation also reports commands with characters such as
   `|` or `;`, which the daemon runs unless `enable-strict-validation` is set. The
-  log and `/health` of the running daemon name every job that was left out. A reload that turns a running
+  log of the running daemon names every job that was left out, and `/health`
+  does too, unless another job runs under the same name. A reload that turns a running
   job into such a definition keeps the running job and reports the refused
-  one. A state-file job refused at restore can be removed with
-  `POST /api/jobs/delete` ([#980](https://github.com/netresearch/ofelia/pull/980)).
+  one. A `job-exec` label without `container` stays valid on a container other
+  than the service container, which it uses by default. A state-file job refused at restore can be removed with
+  `POST /api/jobs/delete`, which answers 403 while the INI file or a label
+  defines a job of the same name ([#980](https://github.com/netresearch/ofelia/pull/980)).
 - The image is based on Alpine 3.25.1 instead of 3.24.4
   ([#1000](https://github.com/lufox-digital/ofelia/pull/1000), [#1042](https://github.com/lufox-digital/ofelia/pull/1042)), and its label
   `org.opencontainers.image.base.name` names that version.
@@ -222,7 +226,8 @@ Read **Removed** and **Changed** and the upgrade note on `default-user` under
   `400 Bad Request`. Such a job created through the API before this version is
   skipped when the daemon restores it from the state file, with a warning
   on every start; re-create it with an image or container, or remove it with
-  `POST /api/jobs/delete`. A pause set through the web UI on a rejected label job
+  `POST /api/jobs/delete` (403 while the INI file or a label defines a job of
+  the same name). A pause set through the web UI on a rejected label job
   is kept, so the job stays paused once its labels are fixed
   ([#957](https://github.com/netresearch/ofelia/pull/957)).
 - **Jobs created through the web API now respect `[global] default-user`.**

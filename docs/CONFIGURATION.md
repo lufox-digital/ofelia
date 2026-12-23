@@ -1311,9 +1311,11 @@ without `image` or `container`, a `job-service-run` without `image`, and a
 `job-compose` whose service name is invalid or whose file lies in a sensitive
 directory such as `/etc`. For INI files, labels and jobs restored from the
 state file, the error is logged, the health check lists the job as not
-scheduled, and the other jobs run; `ofelia validate` reports the same jobs.
+scheduled unless another job runs under its name, and the other jobs run;
+`ofelia validate` reports the same jobs.
 The web API answers such a request with HTTP 400 and keeps nothing. A state-file job refused at restore stays in the state file until
-`POST /api/jobs/delete` removes it.
+`POST /api/jobs/delete` removes it; that answers 403 while the INI file or a
+label defines a job of the same name.
 
 **Strict Validation (Opt-in)**
 
@@ -1444,10 +1446,11 @@ Validate configuration before deployment:
 # Validate INI file
 ofelia validate --config=/etc/ofelia/config.ini
 
-# Check the config, the Docker connection, the schedules and the images
+# Check the config, the schedules, the Docker connection and the job-run images
+# (no Docker checks if the file has only job-compose or job-local jobs)
 ofelia doctor --config=/etc/ofelia/config.ini
 
-# Show the effective configuration
+# Show the file with defaults applied, without daemon flags, OFELIA_* variables and labels
 ofelia config --config=/etc/ofelia/config.ini
 ```
 

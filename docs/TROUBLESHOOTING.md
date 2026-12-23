@@ -40,10 +40,11 @@ docker logs -t ofelia
 # Validate config file
 ofelia validate --config=/etc/ofelia/config.ini
 
-# Check the config, the Docker connection, the schedules and the images
+# Check the config, the schedules, the Docker connection and the job-run images
+# (no Docker checks if the file has only job-compose or job-local jobs)
 ofelia doctor --config=/etc/ofelia/config.ini
 
-# Show the effective configuration
+# Show the file with defaults applied, without daemon flags, OFELIA_* variables and labels
 ofelia config --config=/etc/ofelia/config.ini
 ```
 
