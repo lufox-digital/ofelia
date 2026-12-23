@@ -75,9 +75,15 @@ type globalOptions struct {
 // would silently take that away.
 const defaultConfigFile = "/etc/ofelia/config.ini"
 
-// refuseUnknownFlag is the parser's handler for a flag no command declares. A
-// removed flag names its replacement; any other flag gets the error the parser
-// returns without a handler.
+// isRemovedFlag reports whether arg is a flag an earlier release accepted.
+func isRemovedFlag(arg string) bool {
+	flag, ok := strings.CutPrefix(arg, "--")
+	flag, _, _ = strings.Cut(flag, "=")
+	return ok && cli.RemovedFlagError(flag) != nil
+}
+
+// refuseUnknownFlag is the parser's handler for a flag no command declares,
+// set when a removed flag is given. It names the replacement of that flag.
 func refuseUnknownFlag(option string, _ flags.SplitArgument, _ []string) ([]string, error) {
 	if err := cli.RemovedFlagError(option); err != nil {
 		return nil, err //nolint:wrapcheck // the message is complete, and run logs it as is
@@ -122,7 +128,11 @@ func run(args []string) int {
 
 	parser := flags.NewNamedParser("ofelia", flags.Default|flags.AllowBoolValues)
 
-	parser.UnknownOptionHandler = refuseUnknownFlag
+	// With a handler the parser drops its own message, which for -xy names the
+	// one letter it does not know.
+	if slices.ContainsFunc(args, isRemovedFlag) {
+		parser.UnknownOptionHandler = refuseUnknownFlag
+	}
 
 	// Accept the global flags before the subcommand too. The values are
 	// already in `pre`; re-declaring them here is what stops the parser

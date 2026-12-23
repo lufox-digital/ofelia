@@ -166,6 +166,9 @@ type Config struct {
 	// the INI file and from container labels.
 	loggedINI    removedOptionLog
 	loggedLabels removedOptionLog
+	// loggedLabelsMu guards loggedLabels: the boot reads labels without c.mu
+	// while the first container events are handled.
+	loggedLabelsMu sync.Mutex
 }
 
 // RLock takes the read lock that guards the job maps, for a reader on
@@ -228,18 +231,33 @@ func NewConfig(logger *slog.Logger) *Config {
 //
 // The scratch instance intentionally allocates fresh job maps via the
 // zero-value Config: dockerContainersUpdate / mergeJobsFromDockerContainers
-// merge those back into the live config under c.mu.
+// merge those back into the live config under c.mu. The optional globals get
+// storage of their own, because the decoder writes through a non-nil pointer.
 func newScratchConfig(c *Config) *Config {
 	scratch := &Config{
 		logger:         c.logger,
 		Global:         c.Global, // value-copy: scratch mutations do not bleed into c
 		WebhookConfigs: NewWebhookConfigs(),
 	}
+	g := &scratch.Global
+	g.MailOnlyOnError = clonePointer(g.MailOnlyOnError)
+	g.MailOutputInBody = clonePointer(g.MailOutputInBody)
+	g.SaveOnlyOnError = clonePointer(g.SaveOnlyOnError)
+	g.RestoreHistory = clonePointer(g.RestoreHistory)
+	g.DefaultPreset = clonePointer(g.DefaultPreset)
 	// Mirror the NewConfig invariant so decodeWithMetadata writes into the
 	// embedded WebhookGlobalConfig become visible to the webhook subsystem
 	// (which always reads through WebhookConfigs.Global).
 	scratch.WebhookConfigs.Global = &scratch.Global.WebhookGlobalConfig
 	return scratch
+}
+
+// clonePointer returns a pointer to a copy of what p points to, or nil.
+func clonePointer[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
 }
 
 // resolveConfigFiles returns files matching the given pattern. If no file

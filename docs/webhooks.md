@@ -275,6 +275,11 @@ the next failure is reported again by mail and by each webhook whose `trigger` i
 failures. A skipped run does not end the cooldown. A failure that no retry could deliver
 does not start one.
 
+Known limits: if a failed run is still sending its notifications while another run of the
+same job succeeds, the next identical failure can be suppressed until the cooldown ends. A
+job that is created or updated through the web API and starts at the moment of a reload can
+use the previous webhooks for that one run.
+
 ### Global Settings
 
 ```ini

@@ -4,11 +4,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -424,5 +426,22 @@ func TestRemovedOptions_StateFile(t *testing.T) {
 			assert.Contains(t, err.Error(), path)
 			assert.Contains(t, err.Error(), `unknown field "`+field+`"`)
 		})
+	}
+}
+
+// Docker events are handled while the boot still reads the labels, so both can
+// report removed labels at once; go test -race reports an unlocked access.
+func TestRemovedLabels_ReportedOnceByConcurrentReads(t *testing.T) {
+	t.Parallel()
+	for range 20 {
+		var logged bytes.Buffer
+		cfg := NewConfig(slog.New(slog.NewTextHandler(&logged, nil)))
+		uses := []removedOptionUse{{option: removedOptions[0], where: "label a"}, {option: removedOptions[1], where: "label b"}}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { cfg.reportRemovedLabels(uses) })
+		}
+		wg.Wait()
+		require.Equal(t, len(uses), strings.Count(logged.String(), "was removed in"))
 	}
 }

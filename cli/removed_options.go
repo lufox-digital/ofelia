@@ -178,10 +178,12 @@ func (r *parseResult) takeRemovedOptions(filename string) []removedOptionUse {
 // container is logged once while the daemon runs, also when the container
 // stops and starts again.
 func (c *Config) reportRemovedLabels(uses []removedOptionUse) {
+	c.loggedLabelsMu.Lock()
 	if c.loggedLabels == nil {
 		c.loggedLabels = removedOptionLog{}
 	}
 	added := c.loggedLabels.unseen(uses)
+	c.loggedLabelsMu.Unlock()
 	slices.SortFunc(added, func(a, b removedOptionUse) int { return strings.Compare(a.where, b.where) })
 	logRemovedOptions(c.logger, added)
 }

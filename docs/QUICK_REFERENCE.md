@@ -387,9 +387,11 @@ docker run -d --name ofelia \
 
 ### High CPU Usage
 ```bash
-# Reduce polling frequency: raise docker-poll-interval and
-# config-poll-interval in the [docker] section, or switch to
-# event-based monitoring
+# Reduce polling: raise config-poll-interval in the [docker] section, and
+# docker-poll-interval if it is not 0 (0, the default, is off; any other
+# value starts the poller). polling-fallback sets the interval used while
+# container events are not available.
+# Or switch to event-based monitoring
 export OFELIA_DOCKER_EVENTS=true
 
 # Enable pprof for profiling
@@ -425,20 +427,24 @@ command = timeout 50m /scripts/task.sh
 ```bash
 # 1. Use event-based monitoring instead of polling
 OFELIA_DOCKER_EVENTS=true
+```
 
-# 2. Increase the polling interval if needed ([docker] section)
+```ini
+[docker]
+# 2. Increase the interval at which the INI file is checked, if needed
 config-poll-interval = 30s
 
+[job-run "report"]
+schedule = @hourly
+image = alpine
+command = /report.sh
 # 3. Use no-overlap for long-running jobs
 no-overlap = true
-
 # 4. Bound run and service jobs
 max-runtime = 1h
-
 # 5. Limit history to reduce memory
 history-limit = 10
-
-# 6. Use delete=true for RunJobs
+# 6. Remove the container after the run
 delete = true
 ```
 

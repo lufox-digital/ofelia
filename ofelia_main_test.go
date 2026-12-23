@@ -149,6 +149,12 @@ func TestMain_RemovedFlag(t *testing.T) {
 	if code != exitFailure || !strings.Contains(out, "unknown flag") || !strings.Contains(out, "docker-poll-intervall") {
 		t.Errorf("unknown flag: code %d, output:\n%s", code, out)
 	}
+
+	// The parser names the one letter it does not know.
+	out, code = runMain(t, "daemon", "-xy")
+	if code != exitFailure || !strings.Contains(out, "unknown flag `x'") {
+		t.Errorf("unknown short flag: code %d, output:\n%s", code, out)
+	}
 }
 
 // TestMain_NoArguments covers the same error branch reached with no command at
