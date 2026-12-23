@@ -97,3 +97,14 @@ func TestRetrySettings_ReachEveryJobKind(t *testing.T) {
 		check(t, c, "set", want)
 	})
 }
+
+// A compose job in exec mode has no retries, and the load says so.
+func TestRetrySettings_IgnoredForComposeExec(t *testing.T) {
+	t.Parallel()
+	logger, handler := test.NewTestLoggerWithHandler()
+	c, err := BuildFromString("[job-compose \"x\"]\nschedule = @daily\nservice = s\nexec = true\nmax-retries = 2\n", logger)
+	require.NoError(t, err)
+	require.NoError(t, c.assembleJob("x", c.ComposeJobs["x"]))
+	assert.Zero(t, c.ComposeJobs["x"].MaxRetries)
+	assert.True(t, handler.HasWarning("max-retries is ignored"))
+}

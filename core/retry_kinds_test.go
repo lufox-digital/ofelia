@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +32,10 @@ type attemptProvider struct {
 	attempts   int
 	calls      []string
 	waitErr    error
+	createErr  error // returned after the daemon created the object
+	startErr   error
+	exit       int      // exit code of a failing attempt, 1 if zero
+	events     []string // the exitCode of each die event
 	removeErr  error
 	connectErr error
 }
@@ -39,7 +44,21 @@ func (p *attemptProvider) exitCode() int {
 	if p.attempts >= p.succeedAt {
 		return 0
 	}
+	if p.exit != 0 {
+		return p.exit
+	}
 	return 1
+}
+
+func (p *attemptProvider) SubscribeEvents(_ context.Context, f domain.EventFilter) (<-chan domain.Event, <-chan error) {
+	eventCh, errCh := make(chan domain.Event, len(p.events)), make(chan error, 1)
+	p.calls = append(p.calls, "events "+strings.Split(f.Filters["label"][0], "=")[0])
+	for _, code := range p.events {
+		eventCh <- domain.Event{Actor: domain.EventActor{Attributes: map[string]string{"exitCode": code}}}
+	}
+	close(errCh)
+	close(eventCh)
+	return eventCh, errCh
 }
 
 func (p *attemptProvider) RunExec(_ context.Context, _ string, _ *domain.ExecConfig, stdout, _ io.Writer) (int, error) {
@@ -54,7 +73,7 @@ func (p *attemptProvider) CreateContainer(context.Context, *domain.ContainerConf
 	p.attempts++
 	id := fmt.Sprintf("c%d", p.attempts)
 	p.calls = append(p.calls, "create "+id)
-	return id, nil
+	return id, p.createErr
 }
 
 func (p *attemptProvider) FindNetworkByName(context.Context, string) ([]domain.Network, error) {
@@ -62,7 +81,8 @@ func (p *attemptProvider) FindNetworkByName(context.Context, string) ([]domain.N
 }
 
 func (p *attemptProvider) ConnectNetwork(context.Context, string, string) error { return p.connectErr }
-func (p *attemptProvider) StartContainer(context.Context, string) error         { return nil }
+
+func (p *attemptProvider) StartContainer(context.Context, string) error { return p.startErr }
 
 func (p *attemptProvider) WaitContainer(context.Context, string) (int64, error) {
 	return int64(p.exitCode()), p.waitErr
@@ -86,7 +106,7 @@ func (p *attemptProvider) CreateService(context.Context, domain.ServiceSpec, dom
 	p.attempts++
 	id := fmt.Sprintf("s%d", p.attempts)
 	p.calls = append(p.calls, "create "+id)
-	return id, nil
+	return id, p.createErr
 }
 
 func (p *attemptProvider) InspectService(_ context.Context, id string) (*domain.Service, error) {
@@ -181,18 +201,50 @@ func assertRuns(t *testing.T, counter string, want int) {
 }
 
 func TestRetries_ComposeJob(t *testing.T) {
-	for _, exec := range []bool{false, true} {
-		t.Run(fmt.Sprintf("exec=%t", exec), func(t *testing.T) {
+	script, counter := countingScript(t)
+	installFakeDocker(t, script)
+	p := &attemptProvider{events: []string{"1"}}
+	j := newComposeCancelJob(p)
+	j.BareJob = retryingBareJob()
+	e := runToEnd(t, j)
+	assert.False(t, e.Failed, "%v", e.Error)
+	assert.Equal(t, "out3", e.GetStdout())
+	assertRuns(t, counter, 3)
+	assert.Equal(t, []string{"events ofelia.attempt", "events ofelia.attempt"}, p.calls)
+}
+
+// The exit code of the CLI does not tell a failed command from a lost
+// connection. Only the event of the container's end does.
+func TestRetries_ComposeRunNeedsTheEndOfTheContainer(t *testing.T) {
+	for name, events := range map[string][]string{"no event": nil, "exit code 0": {"0"}, "unreadable exit code": {""}} {
+		t.Run(name, func(t *testing.T) {
 			script, counter := countingScript(t)
 			installFakeDocker(t, script)
-			j := newComposeCancelJob(&attemptProvider{})
+			j := newComposeCancelJob(&attemptProvider{events: events})
 			j.BareJob = retryingBareJob()
-			j.Exec = exec
 			e := runToEnd(t, j)
-			assert.False(t, e.Failed, "%v", e.Error)
-			assert.Equal(t, "out3", e.GetStdout())
-			assertRuns(t, counter, 3)
+			require.EqualError(t, e.Error, "job run: compose run: exit status 1")
+			assertRuns(t, counter, 1)
 		})
+	}
+}
+
+// Each attempt has a label of its own, so the end of an earlier attempt is not
+// taken for the end of this one. Without retries the command has no such label.
+func TestComposeJob_AttemptLabel(t *testing.T) {
+	installFakeDocker(t, "echo \"$@\"")
+	outputs := map[string]bool{}
+	for _, retries := range []int{0, 1, 1} {
+		j := newComposeCancelJob(&attemptProvider{})
+		j.BareJob = retryingBareJob()
+		j.MaxRetries = retries
+		e := runToEnd(t, j)
+		require.False(t, e.Failed, "%v", e.Error)
+		_, label, found := strings.Cut(e.GetStdout(), "ofelia.attempt=")
+		assert.Equal(t, retries > 0, found)
+		label, _, _ = strings.Cut(label, " ")
+		assert.False(t, outputs[label], "%q is used twice", label)
+		outputs[label] = true
 	}
 }
 
@@ -201,6 +253,11 @@ func TestRetries_ComposeJob(t *testing.T) {
 func TestRetries_NotWhenWorkMayContinueOrSucceeded(t *testing.T) {
 	t.Parallel()
 	lost := errors.New("connection lost")
+	keep := func(p DockerProvider) Job {
+		noName := ""
+		return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "false", ContainerName: &noName}
+	}
+	execJob := func(p DockerProvider) Job { return &ExecJob{BareJob: retryingBareJob(), Provider: p, Container: "c"} }
 	run := func(p DockerProvider) Job {
 		return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
 	}
@@ -213,6 +270,13 @@ func TestRetries_NotWhenWorkMayContinueOrSucceeded(t *testing.T) {
 		provider *attemptProvider
 		want     string
 	}{
+		{"run: the create request broke", keep, &attemptProvider{succeedAt: 9, createErr: lost}, "job run: creating container: connection lost"},
+		{"run: the start request broke", keep, &attemptProvider{succeedAt: 9, startErr: lost}, "job run: starting container: connection lost"},
+		{"run: the start request broke, container removed", run, &attemptProvider{succeedAt: 9, startErr: lost}, "job run: starting container: connection lost"},
+		{"run: unknown exit code", run, &attemptProvider{succeedAt: 9, exit: -1}, "job run: unexpected error"},
+		{"exec: unknown exit code", execJob, &attemptProvider{succeedAt: 9, exit: -1}, "job run: unexpected error"},
+		{"service: the create request broke", service, &attemptProvider{succeedAt: 9, createErr: lost}, "job run: create service: connection lost"},
+		{"service: the create request timed out", service, &attemptProvider{succeedAt: 9, createErr: domain.ErrTimeout}, "job run: create service: operation timed out"},
 		{"run: the wait broke", run, &attemptProvider{succeedAt: 9, waitErr: lost}, "job run: waiting for container: connection lost"},
 		{"run: the container was not removed", run, &attemptProvider{succeedAt: 9, removeErr: lost}, "job run: non-zero exit code: 1"},
 		{"service: only the removal failed", service, &attemptProvider{removeErr: lost}, "job run: remove service s1: connection lost"},
@@ -228,11 +292,11 @@ func TestRetries_NotWhenWorkMayContinueOrSucceeded(t *testing.T) {
 	}
 }
 
-// The CLI of a compose exec job ended by a signal says nothing about the
-// command in the container.
-func TestRetries_NotWhenComposeExecCLIWasKilled(t *testing.T) {
+// Nothing tells whether the command of a compose exec job has ended: the CLI
+// exits with 1 as well when it loses the connection to Docker.
+func TestRetries_NotForComposeExec(t *testing.T) {
 	script, counter := countingScript(t)
-	installFakeDocker(t, script+"; kill -9 $$")
+	installFakeDocker(t, script)
 	j := newComposeCancelJob(&attemptProvider{})
 	j.BareJob = retryingBareJob()
 	j.Exec = true
@@ -251,4 +315,38 @@ func TestRetries_RemoveContainerAfterFailedNetworkConnect(t *testing.T) {
 	e := runToEnd(t, j)
 	require.ErrorIs(t, e.Error, p.connectErr)
 	assert.Equal(t, []string{"create c1", "remove c1", "create c2", "remove c2"}, p.calls)
+}
+
+// Docker created or started nothing when it refused the request.
+func TestRetries_AfterARefusedRequest(t *testing.T) {
+	t.Parallel()
+	refusals := map[string]error{
+		"not found": &domain.ContainerNotFoundError{ID: "x"}, "conflict": domain.ErrConflict,
+		"unauthorized": domain.ErrUnauthorized, "forbidden": domain.ErrForbidden,
+		"invalid": cerrdefs.ErrInvalidArgument,
+	}
+	for name, refusal := range refusals {
+		wrapped := fmt.Errorf("docker: %w", refusal)
+		for kind, tt := range map[string]struct {
+			job func(DockerProvider) Job
+			p   *attemptProvider
+		}{
+			"run create": {func(p DockerProvider) Job {
+				return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+			}, &attemptProvider{createErr: wrapped}},
+			"run start": {func(p DockerProvider) Job {
+				return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+			}, &attemptProvider{startErr: wrapped}},
+			"service create": {func(p DockerProvider) Job {
+				return &RunServiceJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+			}, &attemptProvider{createErr: wrapped}},
+		} {
+			t.Run(kind+" "+name, func(t *testing.T) {
+				t.Parallel()
+				e := runToEnd(t, tt.job(tt.p))
+				require.ErrorIs(t, e.Error, refusal)
+				assert.Equal(t, 4, tt.p.attempts)
+			})
+		}
+	}
 }

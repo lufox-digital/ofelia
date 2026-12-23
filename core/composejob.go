@@ -5,12 +5,14 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +28,10 @@ import (
 // the execution ID, so cleanup can find the run container — and only
 // that one, never a dependency service Compose started alongside it.
 const ComposeExecutionLabel = "ofelia.execution"
+
+// composeAttemptLabel is the container label a `compose run` job with retries
+// sets to a value of its own for each attempt, which share the execution ID.
+const composeAttemptLabel = "ofelia.attempt"
 
 // ErrComposeTerminationUnconfirmed reports that a run container may still
 // be running after cancellation or an abnormal CLI exit: Ofelia stopped
@@ -54,6 +60,9 @@ const (
 	// disappear after removal was requested.
 	composeVerifyTimeout  = 5 * time.Second
 	composeVerifyInterval = 250 * time.Millisecond
+	// composeEventTimeout bounds the wait for the event that a container which
+	// is already gone has ended.
+	composeEventTimeout = 2 * time.Second
 )
 
 // composeWaitDelay bounds how long Wait keeps copying output after the CLI
@@ -178,6 +187,18 @@ func (j *ComposeJob) CheckMaxRuntime() error {
 	return nil
 }
 
+// GetRetryConfig returns the retry settings of the job. In exec mode it has no
+// retries: the CLI exits with 1 when the command fails and also when the
+// connection to Docker breaks while the command goes on, and nothing else tells
+// which exec session was the one of this job.
+func (j *ComposeJob) GetRetryConfig() RetryConfig {
+	retries := j.BareJob.GetRetryConfig()
+	if j.Exec {
+		retries.MaxRetries = 0
+	}
+	return retries
+}
+
 // Run executes the compose command and blocks until the child process exits.
 // File, Service and the parsed command arguments are checked for command
 // injection first, so a malformed job fails before any process is started.
@@ -205,7 +226,11 @@ func (j *ComposeJob) CheckMaxRuntime() error {
 // stop it, which is why max-runtime is not honored in exec mode. Enforce a
 // hard limit inside the command (e.g. `timeout 30s ...`).
 func (j *ComposeJob) Run(ctx *Context) error {
-	cmd, err := j.buildCommand(ctx)
+	var attemptLabels []string
+	if j.GetRetryConfig().MaxRetries > 0 {
+		attemptLabels = []string{composeAttemptLabel + "=" + rand.Text()}
+	}
+	cmd, err := j.buildCommand(ctx, attemptLabels...)
 	if err != nil {
 		return fmt.Errorf("compose build command: %w", err)
 	}
@@ -220,16 +245,42 @@ func (j *ComposeJob) Run(ctx *Context) error {
 	}
 	if j.Exec {
 		if err := cmd.Run(); err != nil {
-			err = fmt.Errorf("compose run: %w", err)
-			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == -1 {
-				// A signal ended the CLI, not the command in the container.
-				err = domain.Unrepeatable(err)
-			}
-			return err
+			return fmt.Errorf("compose run: %w", err)
 		}
 		return nil
 	}
-	return j.runWithCancellation(ctx, cmd)
+	err = j.runWithCancellation(ctx, cmd)
+	if err != nil && cmd.Process != nil && len(attemptLabels) > 0 && !j.containerFailed(ctx, attemptLabels[0]) {
+		return domain.Unrepeatable(err)
+	}
+	return err
+}
+
+// containerFailed reports whether Docker says that the run container with the
+// given label ended with a non-zero exit code. The exit code of the CLI is no
+// evidence: a lost connection to Docker gives 1 as well, and the container may
+// have succeeded since.
+func (j *ComposeJob) containerFailed(ctx *Context, label string) bool {
+	if j.Provider == nil {
+		return false
+	}
+	eventCtx, cancel := context.WithTimeout(ctx.RunContext(), composeEventTimeout)
+	defer cancel()
+	events, _ := j.Provider.SubscribeEvents(eventCtx, domain.EventFilter{
+		// The label is unique, so the margin for a different clock of the
+		// daemon finds no other container.
+		Since: ctx.Execution.Date.Add(-24 * time.Hour),
+		Filters: map[string][]string{
+			"type": {"container"}, "event": {domain.EventActionDie}, "label": {label},
+		},
+	})
+	select {
+	case event, ok := <-events:
+		exitCode, err := strconv.Atoi(event.Actor.Attributes["exitCode"])
+		return ok && err == nil && exitCode != 0
+	case <-eventCtx.Done():
+		return false
+	}
 }
 
 // runWithCancellation pins Compose to Ofelia's Docker endpoint and cleans up labeled workloads on cancellation,
@@ -608,7 +659,8 @@ func (j *ComposeJob) commandArgs(validator *config.CommandValidator) ([]string, 
 	return commandArgs, nil
 }
 
-func (j *ComposeJob) buildCommand(ctx *Context) (*exec.Cmd, error) {
+// labels are set on the container of run mode, besides ComposeExecutionLabel.
+func (j *ComposeJob) buildCommand(ctx *Context, labels ...string) (*exec.Cmd, error) {
 	// Validate inputs to prevent command injection
 	validator := config.NewCommandValidator()
 
@@ -632,7 +684,11 @@ func (j *ComposeJob) buildCommand(ctx *Context) (*exec.Cmd, error) {
 		// execution ID, set before launch, so cancellation can find the
 		// container before Ofelia learns its ID.
 		cmdArgs = append(cmdArgs, "run", "--rm", "-T",
-			"-l", ComposeExecutionLabel+"="+ctx.Execution.ID, j.Service)
+			"-l", ComposeExecutionLabel+"="+ctx.Execution.ID)
+		for _, label := range labels {
+			cmdArgs = append(cmdArgs, "-l", label)
+		}
+		cmdArgs = append(cmdArgs, j.Service)
 	}
 
 	// Add command arguments if present

@@ -104,7 +104,7 @@ func (re *RetryExecutor) ExecuteWithRetry(job Job, ctx *Context, runFunc func(*C
 			}
 			return nil
 		case !repeatable(ctx.RunContext(), err):
-			re.logger.Warn("Job failed and is not retried: it was canceled or skipped, or its work may still be going on",
+			re.logger.Warn("Job failed and is not retried: it was canceled or skipped, or it is not certain that it failed and has ended",
 				"job", name, "attempt", retry+1, "maxAttempts", attempts, "error", err)
 			return err
 		case retry >= config.MaxRetries:
@@ -132,6 +132,7 @@ func repeatable(runCtx context.Context, err error) bool {
 		!errors.Is(err, ErrSkippedExecution) &&
 		!errors.Is(err, ErrMaxTimeRunning) &&
 		!errors.Is(err, ErrComposeTerminationUnconfirmed) &&
+		!errors.Is(err, ErrUnexpected) && // no exit code
 		!domain.IsUnrepeatable(err)
 }
 

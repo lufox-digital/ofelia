@@ -15,6 +15,7 @@ import (
 
 	"github.com/gobs/args"
 
+	dockeradapter "github.com/netresearch/ofelia/core/adapters/docker"
 	"github.com/netresearch/ofelia/core/domain"
 )
 
@@ -201,12 +202,7 @@ func (j *RunServiceJob) buildService(ctx context.Context) (string, error) {
 
 	serviceID, err := j.Provider.CreateService(ctx, spec, domain.ServiceCreateOptions{})
 	if err != nil {
-		err = fmt.Errorf("create service: %w", err)
-		if errors.Is(err, domain.ErrConnectionFailed) || errors.Is(err, domain.ErrTimeout) {
-			// The daemon may have created the service all the same.
-			err = domain.Unrepeatable(err)
-		}
-		return "", err
+		return "", dockeradapter.UnlessRefused(fmt.Errorf("create service: %w", err))
 	}
 
 	return serviceID, nil
