@@ -161,8 +161,9 @@ func TestWorkflow_DisabledDependentJob(t *testing.T) {
 }
 
 // The end of the daemon or the removal of the job cancels the run. Neither
-// starts the on-failure job. A replaced job stays part of its workflow, and
-// its canceled run is recorded as failed, so the on-failure job starts.
+// starts the on-failure job. UpdateJob keeps the job in its workflow, and the
+// canceled run is recorded as failed, so the on-failure job starts. A reload
+// removes and adds a changed job instead.
 func TestWorkflow_CanceledRun(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

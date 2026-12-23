@@ -1223,10 +1223,10 @@ The result of the run decides, whether the schedule or a person started it:
 | Success, also of a [retry](#retrying-failed-jobs) | `on-success` jobs, and jobs that name it in `depends-on` |
 | Failure after the last retry, a timeout (`max-runtime`) or a panic | `on-failure` jobs |
 | Skipped, for example by `no-overlap` or `max-concurrent-jobs` | None |
-| Canceled because a reload changed the job | `on-failure` jobs, as the run is recorded as failed |
-| Canceled because Ofelia stops or the job was removed | None |
+| Canceled because Ofelia stops, or because a reload changed or removed the job | None |
 
-A disabled job is not started. **A job that several others start needs all of
+A disabled job is not started, nor one that a reload replaces while the run is in
+progress. Later runs start the replaced job again. **A job that several others start needs all of
 them in the same chain of runs:** an alert job named in the `on-failure` of two
 jobs starts only when one run chain contains both and both fail. Give each job
 an alert job of its own, or use [webhooks](webhooks.md) for alerts.
