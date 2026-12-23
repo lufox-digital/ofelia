@@ -457,10 +457,28 @@ func (p *SDKDockerProvider) FindNetworkByName(ctx context.Context, networkName s
 	return networks, nil
 }
 
-// SubscribeEvents subscribes to Docker events.
+// SubscribeEvents subscribes to Docker events and counts an error that ends the
+// stream. Like the adapter it has the error ready before it closes the events.
 func (p *SDKDockerProvider) SubscribeEvents(ctx context.Context, filter domain.EventFilter) (<-chan domain.Event, <-chan error) {
 	p.recordOperation("subscribe_events")
-	return p.client.Events().Subscribe(ctx, filter)
+	source, sourceErrs := p.client.Events().Subscribe(ctx, filter)
+	events, errs := make(chan domain.Event), make(chan error, 1)
+	go func() {
+		defer close(events)
+		defer close(errs)
+		for event := range source {
+			select {
+			case events <- event:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if err := <-sourceErrs; err != nil {
+			p.recordError("subscribe_events")
+			errs <- err
+		}
+	}()
+	return events, errs
 }
 
 // Info returns Docker system info.

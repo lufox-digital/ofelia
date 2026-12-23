@@ -17,8 +17,8 @@ import (
 )
 
 // The Docker adapter buffers a stream error and then closes both channels, so
-// both are ready at once and select picks either. The error counts each time,
-// and the reconnect waits longer after it.
+// both are ready at once and select picks either. The reconnect waits longer
+// after the error each time.
 func TestProcessEventStream_ErrorWithClosedEventChannel(t *testing.T) {
 	t.Parallel()
 	const streams = 100
@@ -36,9 +36,7 @@ func TestProcessEventStream_ErrorWithClosedEventChannel(t *testing.T) {
 		require.True(t, reconnect)
 		require.Equal(t, 2*time.Microsecond, backoff)
 	}
-	out := collector.Export()
-	require.Contains(t, out, "\nofelia_docker_errors_total 100.000000\n")
-	require.Contains(t, out, "\nofelia_container_monitor_method 0.000000\n")
+	require.Contains(t, collector.Export(), "\nofelia_container_monitor_method 0.000000\n")
 }
 
 // A stream that ends without an error reconnects at once and is no failure.

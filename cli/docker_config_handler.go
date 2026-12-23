@@ -493,9 +493,6 @@ func (c *DockerHandler) recordEvent() {
 
 // handleEventStreamError marks the event stream as failed and starts fallback polling if configured.
 func (c *DockerHandler) handleEventStreamError() {
-	if c.metrics != nil {
-		c.metrics.RecordDockerError("subscribe_events")
-	}
 	c.mu.Lock()
 	if c.eventsFailed {
 		c.mu.Unlock()
