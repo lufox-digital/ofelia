@@ -73,6 +73,8 @@ type DockerHandler struct {
 
 	wg sync.WaitGroup // tracks background goroutines for clean shutdown
 
+	metrics core.MetricsRecorder // nil when metrics are off
+
 	includeStopped bool // When true, ListContainers uses All: true so stopped containers are included
 }
 
@@ -153,6 +155,10 @@ func NewDockerHandler(
 		startupRetryInterval: cfg.StartupRetryInterval,
 	}
 
+	if cfg, ok := notifier.(*Config); ok {
+		c.metrics = cfg.metricsRecorder
+	}
+
 	var err error
 	if provider == nil {
 		// buildSDKProvider already runs pingWithRetry on the freshly-built
@@ -187,6 +193,7 @@ func NewDockerHandler(
 	}
 
 	// Start container detection
+	c.recordMonitorMethod(c.useEvents)
 	if c.useEvents {
 		c.wg.Go(func() {
 			c.watchEvents()
@@ -219,6 +226,9 @@ func (c *DockerHandler) buildSDKProvider() (core.DockerProvider, error) {
 	provider, err := newSDKDockerProvider()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SDK Docker provider: %w", err)
+	}
+	if p, ok := provider.(interface{ SetMetricsRecorder(core.MetricsRecorder) }); ok && c.metrics != nil {
+		p.SetMetricsRecorder(c.metrics)
 	}
 
 	// Verify connection; each attempt is bounded by dockerStartupPingTimeout
@@ -350,6 +360,9 @@ func (c *DockerHandler) startFallbackPolling() {
 	fallbackCtx, fallbackCancel := context.WithCancel(c.ctx)
 	c.fallbackCancel = fallbackCancel
 	c.mu.Unlock()
+	if c.metrics != nil {
+		c.metrics.RecordContainerMonitorFallback()
+	}
 
 	c.logger.Warn(fmt.Sprintf("Starting fallback container polling at %v interval due to event stream failure", c.pollingFallback))
 
@@ -464,14 +477,32 @@ func extractOfeliaLabels(labels map[string]string) map[string]string {
 	return result
 }
 
+// recordMonitorMethod records whether Docker events report container changes.
+func (c *DockerHandler) recordMonitorMethod(usingEvents bool) {
+	if c.metrics != nil {
+		c.metrics.RecordContainerMonitorMethod(usingEvents)
+	}
+}
+
+// recordEvent counts a container event.
+func (c *DockerHandler) recordEvent() {
+	if c.metrics != nil {
+		c.metrics.RecordContainerEvent()
+	}
+}
+
 // handleEventStreamError marks the event stream as failed and starts fallback polling if configured.
 func (c *DockerHandler) handleEventStreamError() {
+	if c.metrics != nil {
+		c.metrics.RecordDockerError("subscribe_events")
+	}
 	c.mu.Lock()
 	if c.eventsFailed {
 		c.mu.Unlock()
 		return
 	}
 	c.eventsFailed = true
+	c.recordMonitorMethod(false)
 
 	// Start fallback polling if configured and not already running
 	if c.pollingFallback > 0 && !c.fallbackPollingActive {
@@ -492,6 +523,7 @@ func (c *DockerHandler) handleEventStreamError() {
 func (c *DockerHandler) clearEventStreamError() {
 	c.mu.Lock()
 	c.eventsFailed = false
+	c.recordMonitorMethod(true)
 	// Stop fallback polling if it's running - events have recovered
 	if c.fallbackCancel != nil {
 		c.fallbackCancel()
@@ -585,6 +617,7 @@ func (c *DockerHandler) processEventStream(
 				// Channel closed, reconnect
 				return true, backoff
 			}
+			c.recordEvent()
 			// Success - reset backoff and keep processing on the same subscription.
 			backoff = watchEventsInitialBackoff
 			c.clearEventStreamError()

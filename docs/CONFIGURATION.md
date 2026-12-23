@@ -247,6 +247,7 @@ services:
 | `OFELIA_DOCKER_INCLUDE_STOPPED` | Include stopped containers when reading Docker labels (only for job-run) | false |
 | `OFELIA_ENABLE_WEB` | Enable web UI | false |
 | `OFELIA_WEB_ADDRESS` | Web UI bind address | :8081 |
+| `OFELIA_ENABLE_METRICS` | Serve Prometheus metrics at `/metrics` of the web server, readable without a login | false |
 | `OFELIA_WEB_AUTH_ENABLED` | Enable web UI authentication | false |
 | `OFELIA_WEB_USERNAME` | Web UI username | (none) |
 | `OFELIA_WEB_PASSWORD_HASH` | bcrypt hash of password | (none) |
@@ -510,6 +511,11 @@ web-max-login-attempts = 5
 web-trusted-proxies = 172.17.0.0/16, 10.0.0.0/8
 
 # Monitoring
+# Prometheus metrics at /metrics of the web server, so enable-web is required.
+# The endpoint is readable WITHOUT a login, like /health, also with
+# web-auth-enabled. Also settable as --enable-metrics or OFELIA_ENABLE_METRICS;
+# a change needs a restart. The metrics are listed in packages/metrics.md.
+enable-metrics = false
 enable-pprof = false
 pprof-address = :6060
 
@@ -858,6 +864,7 @@ services:
 | Save only on error | ❌ No | ❌ No | ✅ `save-only-on-error` |
 | Docker host | ❌ No | ✅ `DOCKER_HOST` | ❌ No |
 | Web UI | ❌ No | ✅ `OFELIA_ENABLE_WEB` | ✅ `enable-web` |
+| Prometheus metrics | ❌ No | ✅ `OFELIA_ENABLE_METRICS` | ✅ `enable-metrics` |
 | Webhook definitions | ✅ `ofelia.webhook.NAME.*` | ❌ No | ✅ `[webhook "NAME"]` |
 | Webhook assignment | ✅ `ofelia.job-*.NAME.webhooks` | ❌ No | ✅ `webhooks` in job section |
 

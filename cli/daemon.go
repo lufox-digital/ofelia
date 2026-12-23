@@ -19,6 +19,7 @@ import (
 
 	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/core/persist"
+	"github.com/netresearch/ofelia/metrics"
 	"github.com/netresearch/ofelia/middlewares"
 	"github.com/netresearch/ofelia/web"
 )
@@ -43,6 +44,7 @@ type DaemonCommand struct {
 	PprofAddr            string   `long:"pprof-address" env:"OFELIA_PPROF_ADDRESS" description:"Pprof addr" default:"127.0.0.1:8080"`
 	EnableWeb            bool     `long:"enable-web" env:"OFELIA_ENABLE_WEB" description:"Enable web UI"`
 	WebAddr              string   `long:"web-address" env:"OFELIA_WEB_ADDRESS" description:"Web UI address" default:":8081"`
+	EnableMetrics        bool     `long:"enable-metrics" env:"OFELIA_ENABLE_METRICS" description:"Serve Prometheus metrics at /metrics of the web server, readable without a login"` //nolint:revive,lll
 	WebAuthEnabled       bool     `long:"web-auth-enabled" env:"OFELIA_WEB_AUTH_ENABLED" description:"Enable web UI auth"`
 	WebUsername          string   `long:"web-username" env:"OFELIA_WEB_USERNAME" description:"Web UI auth username"`
 	WebPasswordHash      string   `long:"web-password-hash" env:"OFELIA_WEB_PASSWORD_HASH" description:"Bcrypt hash" default-mask:"-"`
@@ -76,7 +78,8 @@ type DaemonCommand struct {
 	LevelVar        *slog.LevelVar
 	shutdownManager *core.ShutdownManager
 	healthChecker   *web.HealthChecker
-	persistStore    *persist.Store // #593; nil when --state-file is empty
+	metrics         *metrics.Collector // nil unless /metrics is served
+	persistStore    *persist.Store     // #593; nil when --state-file is empty
 	// restoredJobs holds the state-file jobs initPersistStore scheduled; a
 	// record it skipped is not among them, so the web server does not take
 	// its name for an API job.
@@ -162,6 +165,8 @@ func (c *DaemonCommand) boot() (err error) {
 		}
 	}
 
+	c.initMetrics(config)
+
 	err = config.InitializeApp()
 	if err != nil {
 		c.Logger.Error(fmt.Sprintf("Can't start the app: %v", err))
@@ -214,7 +219,7 @@ func (c *DaemonCommand) boot() (err error) {
 
 	// A config file that did not load may be the only place that turns web
 	// auth on; serving the web UI then would serve it without a login.
-	if c.EnableWeb && !c.WebAuthEnabled && c.configUnreadable {
+	if c.webAuthUnknown() {
 		c.Logger.Error("Web UI and API not started: the config file did not load, so whether it requires " +
 			"a login is unknown. Fix the file and restart, or set web-auth-enabled by flag or environment.")
 		c.EnableWeb = false
@@ -226,6 +231,35 @@ func (c *DaemonCommand) boot() (err error) {
 	}
 
 	return err
+}
+
+// webAuthUnknown reports whether the web server must stay off because a config
+// file that did not load may be what turns its login on.
+func (c *DaemonCommand) webAuthUnknown() bool {
+	return c.EnableWeb && !c.WebAuthEnabled && c.configUnreadable
+}
+
+// Checked at compile time because the scheduler only notices at run time that
+// a recorder does not count runs.
+var _ core.JobRunRecorder = (*metrics.Collector)(nil)
+
+// initMetrics creates the metrics collector and hands it to config, which
+// passes it to the scheduler and the Docker handler it creates. Without a web
+// server nothing could read the metrics, so none are recorded.
+func (c *DaemonCommand) initMetrics(config *Config) {
+	if !c.EnableMetrics {
+		return
+	}
+	if !c.EnableWeb {
+		c.Logger.Warn("enable-metrics has no effect: the web server that serves /metrics is off. Set enable-web.")
+		return
+	}
+	if c.webAuthUnknown() {
+		return
+	}
+	c.metrics = metrics.NewCollector()
+	c.metrics.InitDefaultMetrics()
+	config.metricsRecorder = c.metrics
 }
 
 // setupWebServer initializes the web server, authentication, persistence
@@ -277,6 +311,9 @@ func (c *DaemonCommand) setupWebServer() error {
 	}
 
 	c.webServer.RegisterHealthEndpoints(c.healthChecker)
+	if c.metrics != nil {
+		c.webServer.RegisterMetricsEndpoint(c.metrics)
+	}
 
 	gracefulServer := core.NewGracefulServer(c.webServer.GetHTTPServer(), c.shutdownManager, c.Logger)
 	_ = gracefulServer
@@ -510,6 +547,9 @@ func (c *DaemonCommand) applyWebOptions(config *Config) {
 	if c.WebAddr != defaultWebAddr {
 		config.Global.WebAddr = c.WebAddr
 	}
+	if c.EnableMetrics {
+		config.Global.EnableMetrics = true
+	}
 }
 
 func (c *DaemonCommand) applyAuthOptions(config *Config) {
@@ -565,6 +605,9 @@ func (c *DaemonCommand) applyWebDefaults(config *Config) {
 	}
 	if c.WebAddr == defaultWebAddr && config.Global.WebAddr != "" {
 		c.WebAddr = config.Global.WebAddr
+	}
+	if !c.EnableMetrics {
+		c.EnableMetrics = config.Global.EnableMetrics
 	}
 }
 

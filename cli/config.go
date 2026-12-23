@@ -56,6 +56,7 @@ type Config struct {
 		LogLevel                        string        `gcfg:"log-level" mapstructure:"log-level" validate:"omitempty,oneof=debug info notice trace warn warning error fatal panic critical"` //nolint:revive
 		EnableWeb                       bool          `gcfg:"enable-web" mapstructure:"enable-web" default:"false"`
 		WebAddr                         string        `gcfg:"web-address" mapstructure:"web-address" default:":8081"`
+		EnableMetrics                   bool          `gcfg:"enable-metrics" mapstructure:"enable-metrics" default:"false"`
 		WebAuthEnabled                  bool          `gcfg:"web-auth-enabled" mapstructure:"web-auth-enabled" default:"false"`
 		WebUsername                     string        `gcfg:"web-username" mapstructure:"web-username"`
 		WebPasswordHash                 string        `gcfg:"web-password-hash" mapstructure:"web-password-hash" json:"-"`
@@ -150,6 +151,7 @@ type Config struct {
 	configModTime     time.Time
 	sh                *core.Scheduler
 	dockerHandler     *DockerHandler
+	metricsRecorder   core.MetricsRecorder // nil when metrics are off
 	logger            *slog.Logger
 	levelVar          *slog.LevelVar
 	notificationDedup *middlewares.NotificationDedup
@@ -691,7 +693,7 @@ func BuildFromString(configStr string, logger *slog.Logger) (*Config, error) {
 // error when the Docker connection or the webhook manager cannot be set up.
 // Call this only once at app init.
 func (c *Config) InitializeApp() error {
-	c.sh = core.NewScheduler(c.logger)
+	c.sh = core.NewSchedulerWithOptions(c.logger, c.metricsRecorder, 0)
 
 	// Initialize notification deduplication if cooldown is set
 	c.initNotificationDedup()
