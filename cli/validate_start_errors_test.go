@@ -74,9 +74,25 @@ func TestValidateExecute_ReportsWhatKeepsTheDaemonFromStarting(t *testing.T) {
 			"enable-web = true\nweb-address = :" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
 			"pprof-address",
 		},
+		"one port, all IPv4 addresses": {
+			"enable-web = true\nweb-address = 0.0.0.0:" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
+			"pprof-address",
+		},
+		"one port, all addresses and IPv6": {
+			"enable-web = true\nweb-address = 0.0.0.0:" + port + "\nenable-pprof = true\npprof-address = [::1]:" + port + "\n",
+			"pprof-address",
+		},
+		"one port, localhost": {
+			"enable-web = true\nweb-address = localhost:" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
+			"pprof-address",
+		},
+		"one port, IPv4 and IPv6": {
+			"enable-web = true\nweb-address = [::1]:" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
+			"",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if name == "one port, all addresses" && runtime.GOOS != "linux" {
+			if strings.HasPrefix(name, "one port, all") && runtime.GOOS != "linux" {
 				t.Skip("only Linux is known to refuse this")
 			}
 			body := "[global]\n" + tc.global
@@ -96,7 +112,7 @@ func TestValidateExecute_ReportsWhatKeepsTheDaemonFromStarting(t *testing.T) {
 			line := lineWith(t, err, tc.want)
 			assert.Contains(t, line, "does not start")
 			assert.NotContains(t, line, tolerated)
-			assert.Equal(t, 1, strings.Count(err.Error(), tc.want), "reported once: %v", err)
+			assert.Equal(t, 1, strings.Count(err.Error(), "does not start"), "reported once: %v", err)
 		})
 	}
 }
@@ -108,4 +124,18 @@ func TestValidateExecute_ReportsStartErrorsWithOthers(t *testing.T) {
 	err := validateText(t, "[global]\nenable-web = true\nweb-auth-enabled = true\nweb-password-hash = x\n"+refusedJob)
 	require.ErrorIs(t, err, ErrJobDefinitionInvalid)
 	require.ErrorIs(t, err, ErrWebAuthUsername)
+}
+
+// With strict validation the daemon runs without a file that has a validation
+// error, so no line says that it does not start.
+func TestValidateExecute_StrictValidationAndStartErrors(t *testing.T) {
+	t.Parallel()
+	const noUser = "enable-web = true\nweb-auth-enabled = true\nweb-password-hash = x\n"
+	err := validateText(t, strictOn+noUser+pipedJob)
+	require.ErrorIs(t, err, ErrWebAuthUsername)
+	assert.NotContains(t, err.Error(), "does not start")
+	assert.Contains(t, lineWith(t, err, "web-username"), "once it loads the file")
+
+	err = validateText(t, strictOn+noUser)
+	assert.Contains(t, lineWith(t, err, "web-username"), "does not start", "no validation error: the daemon loads the file")
 }

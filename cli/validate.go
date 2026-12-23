@@ -132,7 +132,7 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 	if len(failing) > 0 {
 		groups = append(groups, everyRunFails(failing, loaded))
 	}
-	groups = append(groups, startGroups(startErrs, findings)...)
+	groups = append(groups, startGroups(startErrs, findings, loaded)...)
 
 	if !loaded {
 		groups = append(groups, fmt.Errorf(
@@ -168,12 +168,17 @@ func everyRunFails(failing map[string]error, loaded bool) error {
 }
 
 // startGroups returns an error for each of startErrs, without those of a
-// setting that the validator reports in findings.
-func startGroups(startErrs []startError, findings config.ValidationErrors) []error {
+// setting that the validator reports in findings. loaded says whether the
+// daemon loads the file; without it the daemon starts.
+func startGroups(startErrs []startError, findings config.ValidationErrors, loaded bool) []error {
+	effect := "the daemon does not start"
+	if !loaded {
+		effect = "the daemon will not start once it loads the file"
+	}
 	var groups []error
 	for _, e := range startErrs {
 		if !slices.ContainsFunc(findings, func(f config.ValidationError) bool { return f.Field == e.setting }) {
-			groups = append(groups, fmt.Errorf("the daemon does not start, unless a flag or environment variable changes this: %w", e.err))
+			groups = append(groups, fmt.Errorf("%s, unless a flag or environment variable changes this: %w", effect, e.err))
 		}
 	}
 	return groups
@@ -245,19 +250,20 @@ func (c *Config) startErrors() []startError {
 }
 
 // sharePort reports whether a and b, which canListenOn accepts, cannot both be
-// bound: they have the same port and host, or one host stands for all
-// addresses. Only Linux is known to refuse the second case.
+// bound: they have the same port, and the same address or one that stands for
+// all addresses. Only Linux is known to refuse the second case.
 func sharePort(a, b string) bool {
-	hostA, portA, _ := net.SplitHostPort(a)
-	hostB, portB, _ := net.SplitHostPort(b)
-	numberA, _ := net.DefaultResolver.LookupPort(context.Background(), "tcp", portA)
-	numberB, _ := net.DefaultResolver.LookupPort(context.Background(), "tcp", portB)
+	addrA, errA := net.ResolveTCPAddr("tcp", a)
+	addrB, errB := net.ResolveTCPAddr("tcp", b)
 	// Port 0 takes any free port.
-	if numberA != numberB || numberA == 0 {
+	if errA != nil || errB != nil || addrA.Port != addrB.Port || addrA.Port == 0 {
 		return false
 	}
-	all := func(host string) bool { return host == "" || host == "::" }
-	return hostA == hostB || runtime.GOOS == "linux" && (all(hostA) || all(hostB))
+	// net.Listen binds 0.0.0.0 for IPv6 as well.
+	all := func(ip net.IP) bool { return len(ip) == 0 || ip.IsUnspecified() }
+	return addrA.IP.Equal(addrB.IP) && !all(addrA.IP) ||
+		all(addrA.IP) && all(addrB.IP) ||
+		runtime.GOOS == "linux" && (all(addrA.IP) || all(addrB.IP))
 }
 
 // canListenOn reports whether addr has the form net.Listen accepts, which
