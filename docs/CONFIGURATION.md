@@ -1089,6 +1089,61 @@ command = long-task.sh
 no-overlap = true
 ```
 
+## Retrying Failed Jobs
+
+A job that fails can run again on its own. Retries are off by default and work
+for every job kind, from the INI file and from container labels, whether the
+run was started by the schedule, by hand or by another job.
+
+```ini
+[job-exec "fetch-rates"]
+schedule = @hourly
+container = worker
+command = /scripts/fetch-rates.sh
+max-retries = 3             # Up to 3 more attempts after the first one fails
+retry-delay-ms = 2000       # Wait 2 s, then 4 s, then 8 s
+```
+
+**Set `max-retries` only on a job that is safe to repeat.** A failed attempt may
+have done part of its work.
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `max-retries` | `0` | How many more attempts follow a failed one. `0` turns retries off. |
+| `retry-delay-ms` | `1000` | Wait before the first retry, in milliseconds. `0` takes the default. |
+| `retry-exponential` | `true` | Double the wait before each further retry. With `false` every wait is `retry-delay-ms`. |
+| `retry-max-delay-ms` | `60000` | Longest wait with `retry-exponential`, in milliseconds. `0` takes the default. |
+
+As labels the options are written like every other one, for example
+`ofelia.job-exec.fetch-rates.max-retries: "3"`. A change takes effect after a
+restart. Jobs created through the web API and jobs of a registered Compose
+project have no retry options.
+
+**All attempts and the waits between them are one run:**
+
+- Mail, webhooks and `save-folder` report once, after the last attempt, with its
+  result and its output. The output of an earlier attempt is in Ofelia's log.
+- The history and the web UI show one execution. The job is shown as running
+  during a wait, and the execution's duration includes the waits.
+- With `no-overlap` a run that is due during a wait is skipped, and the run keeps
+  its slot of `max-concurrent-jobs`.
+- `max-runtime` bounds the whole run, not each attempt. When it is reached, also
+  during a wait, the run fails and no attempt follows.
+- Dependent jobs start after the last attempt.
+- Stopping Ofelia, or a reload that changes or removes the job, ends a wait at
+  once. The run then counts as failed, and the retry is not made up for later.
+  Disabling the job does not end a run, and so does not end its retries.
+
+**An attempt is not repeated** when it was canceled, and when Ofelia cannot tell
+whether its work has ended or knows that it succeeded: the connection to Docker
+broke while the command ran, the container or service of the attempt could not
+be removed, or a Compose run could not be confirmed as ended. Repeating it could
+run the work twice at the same time.
+
+A `job-run` with `delete = false` keeps the container of a failed attempt. Its
+name is then taken, so the next attempt fails, unless `container-name` is set to
+an empty value and Docker picks the names.
+
 ## Job Dependencies
 
 Ofelia supports job dependencies to create workflows where jobs can depend on other jobs, or trigger other jobs on success or failure.

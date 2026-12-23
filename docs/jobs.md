@@ -42,6 +42,8 @@ This job is executed inside a running container, similar to `docker exec`.
   - Prevent that the job runs concurrently
 - `history-limit`: integer = `10`
   - Number of past executions kept in memory
+- `max-retries`: integer = `0`
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
 - `run-on-startup`: boolean = `false`
   - Run the job once immediately when the scheduler starts, before regular cron-based scheduling begins. Startup executions are dispatched in non-blocking goroutines so they do not delay scheduler startup.
 
@@ -161,6 +163,8 @@ This job can be used in 2 situations:
   - Prevent that the job runs concurrently
 - `history-limit`: integer = `10`
   - Number of past executions kept in memory
+- `max-retries`: integer = `0`
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
 - `max-runtime`: duration = `24h`
   - Maximum time the container is allowed to run before it is killed
 - `run-on-startup`: boolean = `false`
@@ -236,6 +240,8 @@ Runs the command on the host running Ofelia.
   - Prevent that the job runs concurrently
 - `history-limit`: integer = `10`
   - Number of past executions kept in memory
+- `max-retries`: integer = `0`
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
 - `run-on-startup`: boolean = `false`
   - Run the job once immediately when the scheduler starts, before regular cron-based scheduling begins. Startup executions are dispatched in non-blocking goroutines so they do not delay scheduler startup.
 
@@ -314,6 +320,8 @@ This job can be used to:
   - Prevent that the job runs concurrently
 - `history-limit`: integer = `10`
   - Number of past executions kept in memory
+- `max-retries`: integer = `0`
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
 - `max-runtime`: duration = `24h`
   - Maximum time the service task may run before it is removed
 - `run-on-startup`: boolean = `false`
@@ -367,6 +375,8 @@ container is started with `docker compose run --rm`.
     (default `24h`). Not supported with `exec = true`, because an exec'd
     command cannot be stopped: the value is ignored with a logged warning, and
     the job API rejects it.
+- `max-retries`: integer = `0`
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
 - `run-on-startup`: boolean = `false`
   - Run the job once immediately when the scheduler starts, before regular cron-based scheduling begins. Startup executions are dispatched in non-blocking goroutines so they do not delay scheduler startup.
 
