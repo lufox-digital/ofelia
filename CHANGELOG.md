@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+A major release. The options `slack-webhook`, `slack-only-on-error`,
+`poll-interval` and `no-poll` are removed, and the container image is published
+only as `ghcr.io/lufox-digital/ofelia`. These changes can also stop or alter an
+existing configuration: `#` and `;` inside INI values, jobs that can never run,
+schedules that go-cron 0.20.0 refuses, and the user of jobs from the web API.
+Read **Removed** and **Changed** and the upgrade note on `default-user` under
+**Fixed** before the upgrade. The binaries and images are built with Go 1.27.5.
+
 ### Added
 
 - At startup the daemon logs the Go runtime's CPU settings: `gomaxprocs`,
@@ -24,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every job of the daemon. The default stays `10`, the limit Ofelia has applied
   since v0.10.1 without a way to change it. The key is INI-only and is applied
   on reload ([#949](https://github.com/netresearch/ofelia/pull/949)).
+- A weekday followed by `L` is the last such weekday of the month:
+  `0 12 * * FRIL` and `0 12 * * 5L` run on the last Friday, as
+  `0 12 * * FRI#L` does. Sunday is 0 or 7, so the `6L` of Quartz is `5L`
+  here ([#1052](https://github.com/lufox-digital/ofelia/pull/1052)).
 
 ### Changed
 
@@ -44,6 +58,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry and sends no notification. Compose jobs with `missed_fires: one` or
   `concurrency: queue` still wait for a slot. Scheduled runs are skipped and
   recorded as before.
+- **Some schedules are now refused.** A field with a range that starts with
+  `*` or `?`, such as `0 *-5 * * *`, and a field of commas only, such as
+  `* , * * *`, are errors. The range ran as a plain `*`, and the field of
+  commas never matched. A job with such a schedule is not scheduled, its error
+  is logged and the health check lists it; with `enable-strict-validation` the
+  configuration does not load. Write `*` or the range you meant, such as
+  `0 0-5 * * *`. `ofelia doctor` of the new version finds these schedules
+  ([#1052](https://github.com/lufox-digital/ofelia/pull/1052)).
+- Update go-cron from 0.19.0 to
+  [0.20.0](https://github.com/lufox-digital/go-cron/releases/tag/v0.20.0). An
+  invalid schedule is reported with every mistake counted, the field and the
+  valid values: `"60 * * * *": minute: 60 is out of range, valid values are 0
+  through 59`.
+- Go packages `core` and `metrics`: a `MetricsRecorder` receives the status
+  `canceled` for a workflow that a scheduler stop interrupts; the daemon itself
+  records no workflow metrics
+  ([#1052](https://github.com/lufox-digital/ofelia/pull/1052)).
+- References to reusable workflows, container images, Renovate presets and the GitHub API name the renamed organisation `lufox-digital`.
+- The web UI follows the Lufox design: the Lufox palette replaces the Netresearch teal and the graphite dark theme (beige and white surfaces with ink text on the light theme, anthracite on the dark theme, brand blue for accents), headings and body text use the self-hosted Manrope and IBM Plex Sans typefaces, the navigation bar shows the Lufox logo, and the footer sits on the dark surface.
+- The OpenSSF Scorecard badge and viewer link point to `lufox-digital`, where the current Scorecard results are published.
+- GitHub team handles name the `lufox-digital` teams that CODEOWNERS already uses.
+- **Change the container image name to `ghcr.io/lufox-digital/ofelia`.**
+  Releases after 1.2.1 are published only under this name, the `-compose` tags
+  included. `ghcr.io/netresearch/ofelia` stays at 1.2.1, its `latest` tag too,
+  so an installation that keeps the old name gets no further update. Of the
+  versions up to 1.2.1, the new name has `0.23.1`, `0.28.0`, `1.1.0` and
+  `1.2.1`; the other tags, such as `1`, `1.2` and `1.2.1-compose`, exist only
+  under the old name. The documentation and examples use the new name
+  ([#1053](https://github.com/lufox-digital/ofelia/pull/1053)).
+- The web UI follows the remaining Lufox brand rules: icons are Material Symbols Rounded (filled, weight 400) instead of stroke drawings, Pico's select, search, spinner and invalid-field icons included; the time-zone options read "Browser time", "Server time" and "UTC" without emoji, and the failing count shows a warning icon instead of "⚠"; the footer links the Lufox Impressum and privacy policy; schedules, commands, config keys and output are set in the self-hosted IBM Plex Mono; dialogs, cards and dropdowns have no drop shadow; the page has the Lufox favicon; the logo keeps its 12px clear space and stays visible on narrow screens, where the time zone, theme, density and sign-out controls move behind a Menu button instead of wrapping their labels mid-word.
+- Web UI: the Next stat card names every job that shares the next run in full, wrapping onto more lines as needed, instead of one name, a "+N" and a hover tooltip.
+- Web API: a create or update request that fails because of the job name or the schedule now answers `400` with the reason (for example `invalid schedule: "every tuesday": found 2 fields, expected 5 through 7 (and 2 more)`) and an `X-Error-Field: name|schedule` header, instead of `400 failed to create job` or, for an update, `500 failed to update job`; `GET /api/auth/status` is registered when authentication is off and answers `{"authEnabled": false, "authenticated": true}` instead of `404`; `/api/dashboard` carries `configDurations`, the paths of the duration fields in `config`.
+- **A `#` or `;` inside an INI value is part of the value.** It starts a
+  comment only after a space. Before, `schedule = 0 12 * * FRI#3` ("third
+  Friday") was read as `0 12 * * FRI` ("every Friday"), and
+  `command = echo a;echo b` as `echo a`; labels and the web API kept both
+  values whole. A value that relied on `#` or `;` without a space, or after
+  a tab, to start a comment now keeps the rest of the line; a value that is
+  only a comment, such as `log-level = # default`, stays empty. With
+  `enable-strict-validation`, a command that contains `;` is refused and the
+  file does not load; before, the part after the `;` was cut off and the file
+  loaded ([#980](https://github.com/netresearch/ofelia/pull/980)).
+- **Jobs that can never run are refused at load.** A `job-exec` without
+  `container` or `command`, a `job-local` without `command`, and a
+  `job-compose` with an invalid service name, a file in a sensitive
+  directory, or a file path that contains `../../`, a space or another refused
+  character were registered and failed on every run. They are now left
+  unregistered on every entry path. For INI files, labels and jobs restored
+  from the state file, the error is logged and the health check lists the job
+  as not scheduled; the web API answers HTTP 400. `ofelia validate` reports
+  them too, but a refused `job-compose` only when its general validation finds
+  nothing else. That validation also reports commands with characters such as
+  `|` or `;`, which the daemon runs unless `enable-strict-validation` is set. The
+  log and `/health` of the running daemon name every job that was left out. A reload that turns a running
+  job into such a definition keeps the running job and reports the refused
+  one. A state-file job refused at restore can be removed with
+  `POST /api/jobs/delete` ([#980](https://github.com/netresearch/ofelia/pull/980)).
+- The image is based on Alpine 3.25.1 instead of 3.24.4
+  ([#1000](https://github.com/lufox-digital/ofelia/pull/1000), [#1042](https://github.com/lufox-digital/ofelia/pull/1042)), and its label
+  `org.opencontainers.image.base.name` names that version.
+- Go module dependencies are updated, among them `docker/cli` 29.10.2,
+  `moby/moby/api` 1.57.1, `moby/moby/client` 0.6.4, `compose-go` 2.18.0,
+  `go-smtp` 0.26.0, `golang.org/x/crypto` 0.62.0, `klauspost/compress` 1.21.0,
+  `ini.v1` 1.68.0, `mapstructure` 2.6.0 and, for the e2e tests,
+  `chromedp/cdproto` 0.162.4 ([#939](https://github.com/lufox-digital/ofelia/pull/939),
+  [#948](https://github.com/lufox-digital/ofelia/pull/948),
+  [#1030](https://github.com/lufox-digital/ofelia/pull/1030),
+  [#1031](https://github.com/lufox-digital/ofelia/pull/1031),
+  [#1033](https://github.com/lufox-digital/ofelia/pull/1033),
+  [#1035](https://github.com/lufox-digital/ofelia/pull/1035),
+  [#1036](https://github.com/lufox-digital/ofelia/pull/1036),
+  [#1040](https://github.com/lufox-digital/ofelia/pull/1040),
+  [#1056](https://github.com/lufox-digital/ofelia/pull/1056),
+  [#1057](https://github.com/lufox-digital/ofelia/pull/1057)).
+
+### Removed
+
+- **BREAKING:** The deprecated options `slack-webhook`, `poll-interval` and
+  `no-poll` are removed, with `slack-only-on-error`, which only affected
+  `slack-webhook`, and the flags and variables `--docker-poll-interval`,
+  `OFELIA_POLL_INTERVAL`, `--docker-no-poll` and `OFELIA_DOCKER_NO_POLL`. In an INI
+  file, a container label or the environment, a removed option is ignored: the
+  jobs keep running, an error in the log names the option, its place and its
+  replacement. `ofelia doctor` fails if the INI file or the environment sets
+  one; it does not check container labels. A removed flag stops the daemon at
+  start; both flags had no effect in v1.x. A change of the `[docker]` settings
+  needs a restart. Migration:
+
+  - `slack-webhook = https://hooks.slack.com/services/T0/B0/XXX` in `[global]`
+    becomes `webhook-webhooks = slack` in `[global]` and a section
+    `[webhook "slack"]` with `preset = slack`, `id = T0/B0`, `secret = XXX` and
+    `trigger = always`. In a job section it becomes `webhooks = slack`. As labels,
+    `ofelia.webhook.slack.*` goes on the service container.
+  - `slack-only-on-error = true` becomes `trigger = error` in the webhook section.
+  - `poll-interval = 30s` becomes `config-poll-interval = 30s` and
+    `polling-fallback = 30s` in `[docker]`; with `events = false` also
+    `docker-poll-interval = 30s`, unless they are already set to something other
+    than the default.
+  - `no-poll = true` becomes `docker-poll-interval = 0` and `polling-fallback = 0`
+    in `[docker]`.
+  - `poll-interval = 0` and `no-poll = false` had no effect; delete them.
+
+  A job's `webhooks` add to the global ones; a job's `slack-webhook` replaced the
+  global one. See
+  [Options removed in v2.0.0](https://github.com/lufox-digital/ofelia/blob/main/docs/CONFIGURATION.md#options-removed-in-v200)
+  ([#1050](https://github.com/lufox-digital/ofelia/pull/1050)).
 
 ### Fixed
 
@@ -100,9 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such a job is logged as a configuration error and not scheduled. The web API
   now refuses a `run` job without `image` or `container` with
   `400 Bad Request`. Such a job created through the API before this version is
-  skipped when the daemon restores it from the state file, with a warning on
-  every start; re-create it with an image or container, or remove its entry
-  from the state file. A pause set through the web UI on a rejected label job
+  skipped when the daemon restores it from the state file, with a warning
+  on every start; re-create it with an image or container, or remove it with
+  `POST /api/jobs/delete`. A pause set through the web UI on a rejected label job
   is kept, so the job stays paused once its labels are fixed
   ([#957](https://github.com/netresearch/ofelia/pull/957)).
 - **Jobs created through the web API now respect `[global] default-user`.**
@@ -119,12 +239,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A run dropped by the job limit is no longer invisible.** When more jobs
   were due at once than the limit allows, the extra runs were skipped with only
   a debug log line that did not name the job, and nothing in the job's history;
-  a manual run from the web UI was dropped the same way. Such a run is now
-  recorded as a skipped run: it shows in the job's history, reaches the job's
+  a manual run from the web UI was dropped the same way. A manual run is now
+  refused, see **Changed**, and a scheduled run is recorded as a skipped run: it shows in the job's history, reaches the job's
   notifications (a webhook with `trigger = skipped` included) and is logged at
   Warn with the job's name and the limit. The documentation stated that Ofelia
   has no such limit; it now describes it
   ([#949](https://github.com/netresearch/ofelia/pull/949)).
+- **`ofelia doctor` accepts every schedule that the scheduler runs.** It
+  refused `L`, `W`, `#n`, `H` and a year field. Its message for an invalid
+  schedule names the schedule once instead of three times.
+- The guides name `ofelia doctor` and `ofelia config` for checking a
+  configuration. They named `ofelia test` and `ofelia daemon --dry-run`, which do
+  not exist.
+- The troubleshooting guide names v0.25.0 as the release that fixed
+  `DOCKER_HOST=tcp://…` and the Docker TLS settings. It named v0.24.1, which was
+  never released.
+- **A value in the INI file wins over a container label.** A label on the
+  service container overwrote `mail-only-on-error`, `mail-output-in-body`,
+  `save-only-on-error`, `restore-history` and `webhook-default-preset` although
+  the INI file set them ([#1050](https://github.com/lufox-digital/ofelia/pull/1050)).
+- **Credentials in a preset URL are no longer shown.** The log, `/api/config`,
+  `ofelia config` and `ofelia validate` show the URL without its user info and
+  query. A token in the path of the URL stays visible
+  ([#1050](https://github.com/lufox-digital/ofelia/pull/1050)).
+- Windows: a `[compose-project]` is no longer rejected because its directory or file paths contain a drive letter, backslashes or an 8.3 short name such as `RUNNER~1`; before, every project loaded on Windows failed with "invalid compose project directory" ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- Windows: the released binary accepts named time zones (`CRON_TZ=Europe/Berlin`, a Compose `timezone:`) on hosts without a Go installation; it now carries its own time zone database ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- Daemon: the web UI and pprof addresses are bound before the scheduler starts, so a taken or invalid address stops startup before any job has run. Before, a job with `run-on-startup` was started and then cut off when startup failed on the bind ([#1024](https://github.com/lufox-digital/ofelia/issues/1024)).
+- The e2e tests removed none of the temp directories they build the `ofelia` binary into, about 37 MB per run; one machine had collected 9.6 GB. The directory is now removed when the test process ends, also after a failed build.
+- Daemon: a web address that is already taken now stops startup with `web server startup failed: listen on <address>: … address already in use` and exit status 1. Before, the daemon reported the web UI ready and itself running, because its readiness check reached whatever else listened on that address, and ran without a web UI of its own.
+- Web UI: the stat cards are a named group for screen readers, and every job that shares the next run is in the Next card's text ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI: the focus ring of the tabs is no longer cut off at 1150px wide and below, and keyboard focus on a run's view/hide output toggle survives the history refresh ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI: the sort chevrons stay visible in forced colors (Windows High Contrast), and the footer links are at least 24px high on phones in compact density (WCAG 2.5.8) ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI accessibility: keyboard focus stays on its control when the five-second refresh rebuilds the jobs table, returns to the job after the history dialog closes or a job is created, edited or deleted, and goes to the password field after a failed sign-in; every control shows the brand focus ring (2px outline, 3px offset); the tabs follow the ARIA tablist pattern with arrow keys, and the Removed and Config panels take focus so Tab reaches them; job status, the recent-run bars and the paused state carry text for screen readers and differ in shape as well as colour; job names, paused jobs, run bars and form borders meet the WCAG 2.2 AA contrast minimums; toasts are announced through live regions and an error toast stays until dismissed and moves aside from a control it would hide; the page has an `h1`, each tab panel a heading, and the history dialog a name. The row action that pauses a job is now called Pause (and Resume), matching the "paused" state shown elsewhere.
+- Web UI feedback: at the default compact density the jobs table no longer pushes the Edit, Pause and Delete buttons out of view, the Actions column stays in view while the table scrolls sideways, and commands break at spaces instead of inside words; a schedule the parser refuses or a name that is taken is reported at its form field with the reason (`aria-invalid`, focus moves there); a successful create or update is confirmed and the job's row is marked and scrolled into view; a banner says when the dashboard has stopped updating because refreshes fail, with the time of the data shown; Delete asks in the page's own dialog with Cancel focused; the Config tab shows durations as Go prints them (`24h0m0s`) and empty values as "—"; the next-run card keeps the job name's case; the empty Removed tab shows no table header and says what is listed there.
+- Web UI: a double click or Enter on the job form's submit button no longer sends a second request; the button shows the save as busy, and a save without an answer ends after 30 seconds with a message that says the job may still have been saved ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
+- Web UI: a save that finishes after the user opened another job keeps that job's form and the tab instead of resetting them ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
+- Web UI: an unset list or switch option (`null` in `/api/config`, for example `web-trusted-proxies`) has a "not set" row in the Config tab instead of no row ([#1010](https://github.com/lufox-digital/ofelia/issues/1010)).
+- Web UI: a failed sign-in's error stays on screen when a request sent before the sign-in dialog opened answers 401 afterwards, a repeated failure is announced again by screen readers, and the password field names the error as its description ([#1007](https://github.com/lufox-digital/ofelia/issues/1007)).
+- Web UI: a job opened for editing again while its own update was still saving no longer shows, and on the next submit restores, the values from before that update. Untouched, the form switches to the saved values; with input typed meanwhile, the input stays and a notice says the rest of the form is from before the update ([#1015](https://github.com/lufox-digital/ofelia/issues/1015)).
+- **Jobs from the web API and the state file send the global webhooks.** Webhooks
+  named in `[global] webhook-webhooks` were attached to jobs from the INI file and
+  from labels only. A reload that changes `[global]` now also updates the
+  mail and save settings of these jobs.
+- **`notification-cooldown` applies to webhooks.** Webhooks reported every repeated
+  error, although the option suppressed them for mail. Each webhook has
+  a cooldown of its own. A successful run or a failed delivery ends the cooldown,
+  also for mail. A reload also no longer drops the cooldown from the
+  global mail settings. If a receiver needs a signal for every failed
+  run, such as Healthchecks, leave `notification-cooldown` at `0`.
+- **New and changed `[webhook "name"]` sections take effect on reload.** The first
+  webhook of a running daemon, and a changed URL, secret or trigger, were
+  ignored without a message until a restart, and a further webhook did not reach
+  jobs whose own section had not changed. A changed `webhooks` value of a job was
+  ignored as well; it now applies without restarting the job.
+- **One invalid webhook no longer disables the others of a job.** It is logged and
+  left out. A webhook name is now also reported when no webhook is defined at all.
+- **A reload of the INI file keeps the globals from container labels**, such as
+  `ofelia.webhook-webhooks`. They were lost until the next container event.
+- **The URL of a webhook no longer appears in the log** when a delivery fails or, at
+  debug level, succeeds. For Slack and similar services the URL is a secret
+  ([#1051](https://github.com/lufox-digital/ofelia/pull/1051)).
+- **Deleting an API job hands its name back to the INI or label job it
+  replaced.** When a job from the state file or the web API held the name of
+  an INI or label job, deleting it through the API left the configured job
+  unregistered: nothing ran under the name, the API refused the name with
+  `403`, and only a change to the job's definition or a restart registered it
+  again. The configured job is now registered as soon as the API job is
+  deleted ([#978](https://github.com/netresearch/ofelia/pull/978)).
+- **A label reload and an INI reload, or a reload and a web API update, no
+  longer race.** A label reload read the `[global]` settings without the
+  configuration lock while an INI reload replaced them, and a reload replaced
+  the scheduler's global middlewares while an API update or a registration
+  read them ([#978](https://github.com/netresearch/ofelia/pull/978)).
+- **One invalid job no longer drops the whole INI file at boot.** A
+  `[job-run]` section without `image` or `container`, or a
+  `[job-service-run]` without `image`, failed the file: the daemon ran without
+  any INI job and without `[global]`, and did not read the file again after it
+  was fixed. Such a job is now left unregistered with its error logged, as for
+  labels and the web API, and the other jobs and `[global]` load. When the
+  file does not load at all, the daemon reads it again once it is fixed
+  ([#979](https://github.com/netresearch/ofelia/pull/979)).
+- **`ofelia validate` and strict validation accept the cron syntax the
+  scheduler accepts.** They refused `L`, `W`, `#n`, `H` and a year field,
+  which the scheduler and the documentation support; with strict validation
+  such a schedule made the whole file fail. They now parse with the
+  scheduler's parser ([#979](https://github.com/netresearch/ofelia/pull/979)).
+- **`ofelia validate` and strict validation accept a `[job-compose]` without
+  `file`.** The daemon runs it with `compose.yml`, but validation demanded the
+  key ([#979](https://github.com/netresearch/ofelia/pull/979)).
+
+### Security
+
+- **The binaries and images are built with Go 1.27.5** instead of 1.27.4, which
+  fixes six vulnerabilities in the standard library that govulncheck reports as
+  reachable: GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052
+  ([#1008](https://github.com/lufox-digital/ofelia/pull/1008)).
+- Compose file and project paths are checked after `.` and `..` are resolved, so a path that leads to `/etc`, `/proc`, `/sys` or `/dev`, or that climbs two or more levels, is refused like the direct path. Relative paths with one leading `..`, such as `../shared/compose.yaml`, stay accepted ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- Windows: the files, env files and project directory that a `[compose-project]` registration names are refused before the project is loaded, at startup and on every reload poll, when they are on a network share, in a device namespace or name a reserved device. Before, the loader opened them first, so a share was contacted with the user's credentials before any check ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- Windows: compose paths on a network share or in a device namespace (`\\server\share\…`, `//server/share/…`, `\\.\pipe\…`) are refused, because reading a compose file from a share sends the user's credentials to its server. Paths with a reserved device name such as `CON`, `NUL` or `COM1.yaml` in any element are refused. Paths under the Windows directory and `ProgramData\docker` are refused like `/etc/` on Linux ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- The sensitive-directory check is a best-effort guard, not a sandbox. It does not resolve symbolic links, junctions or the working directory, and it does not cover files that the Compose model itself names ([#988](https://github.com/lufox-digital/ofelia/issues/988)).
+- A config glob that reaches a directory it cannot list now fails the load instead of silently skipping that directory's files, which could be the ones that turn web auth on ([#982](https://github.com/lufox-digital/ofelia/issues/982)).
+- **The web UI no longer starts without a login when the config does not
+  load.** With the web UI enabled by flag or environment and web auth set
+  only in the config file, a config that failed to load at startup left the
+  web UI and API running without authentication. The daemon now keeps the
+  web UI off in that case and logs why; the scheduler keeps running. Setting
+  `web-auth-enabled` by flag or environment, or a plain config path (no glob)
+  that does not exist or is a directory, starts the web UI as before; a
+  symlink at that path counts as a config file
+  ([#981](https://github.com/lufox-digital/ofelia/pull/981)).
 
 ## [1.2.1] - 2026-11-16
 
