@@ -591,6 +591,18 @@ func (j *ComposeJob) Validate() error {
 	return nil
 }
 
+// commandArgs returns the arguments of the command, or none without a command.
+func (j *ComposeJob) commandArgs(validator *config.CommandValidator) ([]string, error) {
+	if j.Command == "" {
+		return nil, nil
+	}
+	commandArgs := args.GetArgs(j.Command)
+	if err := validator.ValidateCommandArgs(commandArgs); err != nil {
+		return nil, fmt.Errorf("invalid command arguments: %w", err)
+	}
+	return commandArgs, nil
+}
+
 func (j *ComposeJob) buildCommand(ctx *Context) (*exec.Cmd, error) {
 	// Validate inputs to prevent command injection
 	validator := config.NewCommandValidator()
@@ -619,13 +631,11 @@ func (j *ComposeJob) buildCommand(ctx *Context) (*exec.Cmd, error) {
 	}
 
 	// Add command arguments if present
-	if j.Command != "" {
-		commandArgs := args.GetArgs(j.Command)
-		if err := validator.ValidateCommandArgs(commandArgs); err != nil {
-			return nil, fmt.Errorf("invalid command arguments: %w", err)
-		}
-		cmdArgs = append(cmdArgs, commandArgs...)
+	commandArgs, err := j.commandArgs(validator)
+	if err != nil {
+		return nil, err
 	}
+	cmdArgs = append(cmdArgs, commandArgs...)
 
 	bin, err := exec.LookPath(cmdArgs[0])
 	if err != nil {

@@ -486,6 +486,26 @@ func buildFromFile(filename string, logger *slog.Logger, state scheduleStateMode
 // than once: it logs a removed option only if it is not in logged, and adds it
 // there also when the file does not load.
 func buildFromFileLogging(filename string, logger *slog.Logger, state scheduleStateMode, logged removedOptionLog) (*Config, error) {
+	c, err := parseConfigFiles(filename, logger, state, logged)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate the loaded configuration (if enabled)
+	if c.Global.EnableStrictValidation {
+		validator := config.NewConfigValidator(c)
+		if err := validator.Validate(); err != nil {
+			//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
+			return nil, fmt.Errorf("configuration validation failed: %w\n  → Review validation errors above for specific issues\n  → Check job schedules are valid cron expressions\n  → Verify required fields are set for all jobs\n  → Use 'ofelia validate --config=%q' for detailed validation", err, filename)
+		}
+	}
+
+	return c, nil
+}
+
+// parseConfigFiles is buildFromFileLogging without strict validation, for
+// ofelia validate, which reports those errors together with others.
+func parseConfigFiles(filename string, logger *slog.Logger, state scheduleStateMode, logged removedOptionLog) (*Config, error) {
 	files, err := resolveConfigFiles(filename)
 	if err != nil {
 		return nil, err
@@ -513,15 +533,6 @@ func buildFromFileLogging(filename string, logger *slog.Logger, state scheduleSt
 	c.configLoaded = true
 	c.configFiles = files
 	c.configModTime = latest
-
-	// Validate the loaded configuration (if enabled)
-	if c.Global.EnableStrictValidation {
-		validator := config.NewConfigValidator(c)
-		if err := validator.Validate(); err != nil {
-			//nolint:revive // Error message intentionally verbose for UX (actionable troubleshooting hints)
-			return nil, fmt.Errorf("configuration validation failed: %w\n  → Review validation errors above for specific issues\n  → Check job schedules are valid cron expressions\n  → Verify required fields are set for all jobs\n  → Use 'ofelia validate --config=%q' for detailed validation", err, filename)
-		}
-	}
 
 	return c, nil
 }

@@ -159,6 +159,35 @@ func TestJobValidation_EitherOrIsSatisfiedByOne(t *testing.T) {
 	}
 }
 
+// TestJobValidation_NamesTheJobOfATaggedField covers fields whose tag gives
+// the key: the error names the job, and the name of the job selects no check.
+func TestJobValidation_NamesTheJobOfATaggedField(t *testing.T) {
+	t.Parallel()
+
+	type taggedJob struct {
+		BareJobFields `mapstructure:",squash"`
+		EmailTo       string `gcfg:"email-to" mapstructure:"email-to"`
+		Tries         int    `gcfg:"tries" mapstructure:"tries"`
+	}
+	type taggedConfig struct {
+		LocalJobs map[string]*taggedJob `gcfg:"job-local"`
+	}
+
+	// "export" contains "port", whose check allows no value above 65535.
+	err := NewConfigValidator(&taggedConfig{LocalJobs: map[string]*taggedJob{"export": {
+		BareJobFields: BareJobFields{Schedule: "@daily", Command: "true"}, EmailTo: "nobody", Tries: 70000,
+	}}}).Validate()
+	if err == nil {
+		t.Fatal("an invalid address was accepted")
+	}
+	if !strings.Contains(err.Error(), `job-local "export".email-to`) {
+		t.Errorf("the error does not name the job: %v", err)
+	}
+	if strings.Contains(err.Error(), "tries") {
+		t.Errorf("the name of the job selected a check: %v", err)
+	}
+}
+
 // TestJobValidation_DoesNotDemandOptionalFields is the guard against the
 // obvious way to get this wrong. The rule that a field without a default tag
 // is required is tuned to the global section; letting it loose on jobs would

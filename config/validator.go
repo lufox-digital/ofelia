@@ -227,7 +227,7 @@ func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob
 		field := val.FieldByIndex(fieldType.Index)
 		mapstructureTag := fieldType.Tag.Get("mapstructure")
 		defaultTag := fieldType.Tag.Get("default")
-		fieldPath := resolveFieldPath(path, fieldType.Name, fieldType.Tag.Get("gcfg"), mapstructureTag)
+		fieldPath := qualifiedFieldPath(path, fieldType, inJob)
 
 		// Handle nested structs
 		if field.Kind() == reflect.Struct {
@@ -260,6 +260,17 @@ func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob
 		// Validate based on field type and value
 		cv.validateField(v, field, fieldCtx{parent: val, path: fieldPath, defaultTag: defaultTag, inJob: inJob})
 	}
+}
+
+// qualifiedFieldPath is resolveFieldPath, except that the path of a field in a
+// job always starts with the path of the job: a tag replaces the whole path in
+// resolveFieldPath, and an error in a job must name the job.
+func qualifiedFieldPath(parentPath string, field reflect.StructField, inJob bool) string {
+	gcfgTag, mapstructureTag := field.Tag.Get("gcfg"), field.Tag.Get("mapstructure")
+	if inJob {
+		return parentPath + "." + resolveFieldPath("", field.Name, gcfgTag, mapstructureTag)
+	}
+	return resolveFieldPath(parentPath, field.Name, gcfgTag, mapstructureTag)
 }
 
 // derefToStruct dereferences a pointer (if any) and returns the underlying
@@ -518,14 +529,16 @@ func (cv *Validator2) validateFileModeField(v *Validator, path, str string) {
 // validateIntField validates integer type fields
 func (cv *Validator2) validateIntField(v *Validator, field reflect.Value, path string) {
 	val := field.Int()
+	// The key only: the path of a job setting also has the name of the job.
+	key := path[strings.LastIndex(path, ".")+1:]
 
 	// Validate port numbers
-	if strings.Contains(path, "port") && val > 0 {
+	if strings.Contains(key, "port") && val > 0 {
 		v.ValidateRange(path, int(val), 1, 65535)
 	}
 
 	// Validate positive values for counts/sizes
-	if (strings.Contains(path, "max") || strings.Contains(path, "size")) && val < 0 {
+	if (strings.Contains(key, "max") || strings.Contains(key, "size")) && val < 0 {
 		v.AddError(path, val, "must be non-negative")
 	}
 }
