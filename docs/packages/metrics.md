@@ -97,7 +97,9 @@ jm.JobCompleted("backup-001", success)
 | `ofelia_jobs_total` | Counter | Finished job runs, without skipped ones |
 | `ofelia_jobs_failed_total` | Counter | Failed job runs, panics included |
 | `ofelia_jobs_running` | Gauge | Currently running jobs |
-| `ofelia_job_duration_seconds` | Histogram | Duration of a finished job run |
+| `ofelia_job_duration_seconds` | Histogram | Duration of a finished job run; the bucket bounds reach from 0.1 seconds to 24 hours, the default `max-runtime` |
+
+A run that a reload cancels, because its job was changed or removed, counts as failed.
 
 ### Dispatch Metrics
 
@@ -108,7 +110,7 @@ go-cron dispatches a job when it is due or triggered. Not every dispatch becomes
 | `ofelia_cron_jobs_started_total` | Counter | Dispatches, including ones that were then skipped |
 | `ofelia_cron_jobs_completed_total` | Counter | Dispatches that ended, including skipped ones |
 | `ofelia_cron_jobs_panicked_total` | Counter | Job runs that panicked |
-| `ofelia_cron_jobs_scheduled_total` | Counter | Times the next run of a job was calculated |
+| `ofelia_cron_jobs_scheduled_total` | Counter | Times the schedule of a job was evaluated: at the start of the scheduler, when a job is registered, and after each due time. Jobs without a next run, such as `@triggered`, count at the start and at registration too |
 
 ### Workflow Metrics
 
@@ -133,7 +135,7 @@ Compose jobs run the `docker compose` command, whose own calls are not counted.
 | `ofelia_container_monitor_events_total` | Counter | Container events received |
 | `ofelia_container_monitor_fallbacks_total` | Counter | Fallbacks to polling |
 | `ofelia_container_monitor_method` | Gauge | 1 while Docker events report container changes; 0 with polling, without detection, and after an event stream error until the next event arrives |
-| `ofelia_container_wait_duration_seconds` | Histogram | Time spent waiting for the container of a `job-run` to exit |
+| `ofelia_container_wait_duration_seconds` | Histogram | Time spent waiting for the container of a `job-run` to exit, with the same bucket bounds as the job duration |
 
 ### HTTP Metrics
 | Metric | Type | Description |

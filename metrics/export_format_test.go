@@ -106,3 +106,20 @@ func TestDispatchHooksDoNotCountRuns(t *testing.T) {
 	assert.InDelta(t, 0, mc.getGaugeValue("ofelia_jobs_running"), 0)
 	assert.Zero(t, mc.metrics["ofelia_job_duration_seconds"].Histogram.Count)
 }
+
+// Without a bound above a run's duration, histogram_quantile answers with the
+// highest bound, so the bounds reach the default max-runtime.
+func TestRunDurationBucketsReachMaxRuntime(t *testing.T) {
+	t.Parallel()
+	mc := NewCollector()
+	mc.InitDefaultMetrics()
+	mc.RecordRunEnd(5*3600, false, false)
+	mc.RecordContainerWaitDuration(5 * 3600)
+
+	out := mc.Export()
+	for _, name := range []string{"ofelia_job_duration_seconds", "ofelia_container_wait_duration_seconds"} {
+		assert.Contains(t, out, name+"_bucket{le=\"7200\"} 0\n")
+		assert.Contains(t, out, name+"_bucket{le=\"21600\"} 1\n")
+		assert.Contains(t, out, name+"_bucket{le=\"86400\"} 1\n")
+	}
+}

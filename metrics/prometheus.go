@@ -23,6 +23,10 @@ const (
 	MetricTypeGauge = "gauge"
 )
 
+// runDurationBuckets reach the default max-runtime of 24 hours: a quantile
+// cannot be larger than the highest bound.
+var runDurationBuckets = []float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 86400}
+
 // Collector handles Prometheus-style metrics
 type Collector struct {
 	mu      sync.RWMutex
@@ -315,7 +319,7 @@ func (mc *Collector) InitDefaultMetrics() {
 	mc.RegisterCounter("ofelia_jobs_failed_total", "Total number of failed job runs")
 	mc.RegisterGauge("ofelia_jobs_running", "Number of currently running jobs")
 	mc.RegisterHistogram("ofelia_job_duration_seconds", "Duration of a job run in seconds",
-		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300})
+		runDurationBuckets)
 
 	// System metrics
 	mc.RegisterGauge("ofelia_up", "Ofelia service status (1 = up, 0 = down)")
@@ -334,13 +338,14 @@ func (mc *Collector) InitDefaultMetrics() {
 	mc.RegisterCounter("ofelia_container_monitor_fallbacks_total", "Total fallbacks to polling")
 	mc.RegisterGauge("ofelia_container_monitor_method", "Container monitoring method (1=events, 0=polling or none)")
 	mc.RegisterHistogram("ofelia_container_wait_duration_seconds", "Time spent waiting for a job container to exit in seconds",
-		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300})
+		runDurationBuckets)
 
 	// go-cron ObservabilityHooks metrics
 	mc.RegisterCounter("ofelia_cron_jobs_started_total", "Total job dispatches, including ones that were then skipped")
 	mc.RegisterCounter("ofelia_cron_jobs_completed_total", "Total job dispatches that ended, including skipped ones")
 	mc.RegisterCounter("ofelia_cron_jobs_panicked_total", "Total job runs that panicked")
-	mc.RegisterCounter("ofelia_cron_jobs_scheduled_total", "Total number of times the next run of a job was calculated")
+	mc.RegisterCounter("ofelia_cron_jobs_scheduled_total",
+		"Total number of times the schedule of a job was evaluated, including the registration of a job that only runs when triggered")
 
 	// Workflow completion metrics (from go-cron ObservabilityHooks)
 	mc.RegisterCounter("ofelia_workflow_completions_total", "Total workflow completions, including workflows a scheduler stop canceled")
