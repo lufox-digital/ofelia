@@ -547,7 +547,10 @@ docker compose -f <accepted-model> --all-resources --profile <profile>... --env-
 Jobs without a schedule are not scheduled by Ofelia; they stay manual-only and
 can be run with `docker compose run <job>`. When a job name is already used by
 a `[job-compose]` section, the project is rejected with a logged error and the
-`[job-compose]` keeps its name. `ofelia validate` exits with an error when any
+`[job-compose]` keeps its name. When a project does not load, the logged error
+names the kind of error and a `docker compose … config --quiet` command that shows
+the details. It does not quote the Compose files or the env files, because they
+can hold secrets. `ofelia validate` exits with an error when any
 project is rejected. It runs the same Compose CLI check as the daemon, so run it
 where the Compose CLI 5.6.0 or later is installed, for example in the `-compose`
 image variant.

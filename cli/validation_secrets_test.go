@@ -4,9 +4,11 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"regexp"
 	"strings"
@@ -130,25 +132,79 @@ func TestValidationErrors_ShowOtherValues(t *testing.T) {
 	assert.ErrorContains(t, err, "(value: never)")
 }
 
-// A line that cannot be parsed can hold a secret. The error names the line by
-// its number.
+// A line that cannot be parsed can hold a secret. The error gives the number of
+// the line if exactly one line can be meant, and never its text.
 func TestParseErrors_DoNotQuoteTheLine(t *testing.T) {
 	t.Parallel()
 	head := "# smtp-password " + secretValue + "\n[job-local \"job\"]\nschedule = @daily\ncommand = true\n"
-	for name, tc := range map[string]struct{ line, want string }{
-		"no delimiter":         {"smtp-password " + secretValue, "key-value delimiter not found in line 5"},
-		"no delimiter, quoted": {"smtp-password from \"" + secretValue + "\"", "key-value delimiter not found in line 5"},
-		"no key":               {"= " + secretValue, "empty key name in line 5"},
-		"open quoted key":      {"\"" + secretValue + " = x", "missing closing key quote in line 5"},
-		"open value":           {"smtp-password = \"\"\"" + secretValue, "missing closing key quote in line 5"},
-		"unclosed section":     {"[" + secretValue, "unclosed section in line 5"},
-		"empty section name":   {"[]\nx = " + secretValue, "empty section name"},
+	for name, tc := range map[string]struct{ body, want, unwanted string }{
+		"no delimiter": {head + "smtp-password " + secretValue, "key-value delimiter not found in line 5", ""},
+		"no delimiter, quoted": {
+			head + "smtp-password from \"" + secretValue + "\"", "key-value delimiter not found in line 5", "",
+		},
+		"no key":             {head + "= " + secretValue, "empty key name in line 5", ""},
+		"open quoted key":    {head + "\"" + secretValue + " = x", "missing closing key quote in line 5", ""},
+		"unclosed section":   {head + "[" + secretValue, "unclosed section in line 5", ""},
+		"empty section name": {head + "[]\nx = " + secretValue, "empty section name", ""},
+		"end of another line": {
+			head + "smtp-user = " + secretValue + "\n" + secretValue, "key-value delimiter not found in line 6", "",
+		},
+		"same text in a block": {
+			head + "smtp-user = \"\"\"a\n" + secretValue + "\n\"\"\"\n" + secretValue, "key-value delimiter not found", "in line",
+		},
+		"open value": {head + "smtp-password = \"\"\"" + secretValue, "a multi-line value is not closed", "in line"},
+		"open value after a closed one": {
+			head + "smtp-user = \"\"\"" + secretValue + "\n\"\"\"\nsmtp-password = \"\"\"" + secretValue,
+			"a multi-line value is not closed", "in line",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			shown := messagesFor(t, head+tc.line+"\n")
+			shown := messagesFor(t, tc.body+"\n")
 			assert.NotContains(t, shown, secretValue)
 			assert.Contains(t, shown, tc.want)
+			if tc.unwanted != "" {
+				assert.NotContains(t, shown, tc.unwanted)
+			}
 		})
 	}
+}
+
+// Without its "=" a password that contains "=" or ":" becomes part of an
+// unknown key. The warning shows no more than the known key it starts with.
+func TestUnknownKeyWarnings_HideTextAfterWhiteSpace(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ body, want string }{
+		"job":          {"[job-local \"job\"]\nsmtp-password S3KRETabc==\n", "'smtp-password (rest hidden)'"},
+		"job, typo":    {"[job-local \"job\"]\nsmtp-pasword\tS3KRETabc: x\n", "'smtp-password (rest hidden)'"},
+		"global":       {"[global]\nweb-password-hash S3KRETabc==\n", "'web-password-hash (rest hidden)'"},
+		"no known key": {"[global]\nS3KRET-with-a-long-text S3KRETabc = x\n", "'(hidden, contains white space)'"},
+		"typo":         {"[global]\nweb-addr = x\n", "'web-addr' in [global] section (did you mean 'web-address'?)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var logged bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			_, err := BuildFromString(tc.body, logger)
+			require.NoError(t, err)
+			assert.Contains(t, logged.String(), tc.want)
+			assert.NotContains(t, strings.ToLower(logged.String()), strings.ToLower(secretValue))
+		})
+	}
+}
+
+// The log of a rejected Compose project does not quote its files.
+func TestRejectedComposeProject_LogHidesValues(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	compose := writeFile(t, dir, "compose.yaml", shopCompose)
+	writeFile(t, dir, ".env", "PASSWORD=\""+secretValue+"\n")
+	var logged bytes.Buffer
+	c, err := BuildFromFile(writeFile(t, dir, "ofelia.ini", "[compose-project \"shop\"]\nfile = "+compose+"\n"),
+		slog.New(slog.NewTextHandler(&logged, nil)))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"shop"}, c.rejectedComposeProjects())
+	assert.Contains(t, logged.String(), "compose.yaml")
+	assert.NotContains(t, logged.String(), secretValue)
+	assert.NotContains(t, c.composeRevisions["shop"], secretValue)
 }

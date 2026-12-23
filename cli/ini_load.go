@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	ini "gopkg.in/ini.v1"
@@ -36,30 +35,30 @@ func loadINI(data []byte) (*ini.File, error) {
 // errParseINI reports text that is not valid INI.
 var errParseINI = errors.New("parse INI")
 
-// parseError returns err, a parse error of go-ini for data, with the number of
-// the line in place of its text: the line can hold a secret, such as a
-// password without the "=" in front of it.
+// parseError returns the kind of err, a parse error of go-ini for data, without
+// the text that go-ini quotes: a line can hold a secret, such as a password
+// without the "=" in front of it. The number of the line is added if exactly
+// one line of data has the quoted text.
 func parseError(err error, data []byte) error {
-	// "<kind>: <line>", or "<kind> from <quoted rest of the line> to <...>".
-	kind, line, found := strings.Cut(err.Error(), ": ")
-	const openQuote = "missing closing key quote"
-	if rest, ok := strings.CutPrefix(err.Error(), openQuote+" from "); ok {
-		kind, found = openQuote, true
-		quoted, _ := strconv.QuotedPrefix(rest)
-		line, _ = strconv.Unquote(quoted)
+	if strings.HasPrefix(err.Error(), "missing closing key quote from ") {
+		return fmt.Errorf("%w: a multi-line value is not closed (\"\"\" or a backquote is missing)", errParseINI)
 	}
-	if !found {
+	kind, line, quoted := strings.Cut(err.Error(), ": ")
+	if !quoted {
 		return fmt.Errorf("%w: %w", errParseINI, err)
 	}
+	var found []int
 	number := 0
 	for text := range strings.Lines(string(data)) {
 		number++
-		text = strings.TrimSpace(text)
-		if !strings.HasPrefix(text, "#") && !strings.HasPrefix(text, ";") && strings.HasSuffix(text, strings.TrimSpace(line)) {
-			return fmt.Errorf("%w: %s in line %d", errParseINI, kind, number)
+		if strings.TrimSpace(text) == strings.TrimSpace(line) {
+			found = append(found, number)
 		}
 	}
-	return fmt.Errorf("%w: %s", errParseINI, kind)
+	if len(found) != 1 {
+		return fmt.Errorf("%w: %s", errParseINI, kind)
+	}
+	return fmt.Errorf("%w: %s in line %d", errParseINI, kind, found[0])
 }
 
 // LoadINIFile parses the INI file at path as the daemon does, for a reader

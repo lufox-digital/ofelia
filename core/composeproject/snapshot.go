@@ -5,6 +5,7 @@ package composeproject
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -179,19 +180,19 @@ func resolveExecutionEnvironment(project *types.Project) (*types.Project, error)
 	}
 	jobs, err := jobs.WithServicesEnvironmentResolved(true)
 	if err != nil {
-		return nil, fmt.Errorf("resolve job environment: %w", err)
+		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
 	}
 	jobs, err = jobs.WithServicesLabelsResolved(true)
 	if err != nil {
-		return nil, fmt.Errorf("resolve job labels: %w", err)
+		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
 	}
 	project, err = project.WithServicesEnvironmentResolved(true)
 	if err != nil {
-		return nil, fmt.Errorf("resolve service environment: %w", err)
+		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
 	}
 	project, err = project.WithServicesLabelsResolved(true)
 	if err != nil {
-		return nil, fmt.Errorf("resolve service labels: %w", err)
+		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
 	}
 	for name, job := range project.Jobs {
 		job.ContainerSpec = jobs.Services[name].ContainerSpec
@@ -234,14 +235,14 @@ func captureFileObject(cfg types.FileObjectConfig, key string, env types.Mapping
 	if cfg.File != "" {
 		input, err := captureSnapshotFile(cfg.File)
 		if err != nil {
-			return cfg, fmt.Errorf("snapshot %s: %w", key, err)
+			return cfg, fmt.Errorf("%w: snapshot %s: %w", ErrInvalidSpec, key, err)
 		}
 		files[key] = input
 		cfg.File = "ofelia-snapshot/" + key
 	} else {
 		value, ok := env[cfg.Environment]
 		if !ok {
-			return cfg, fmt.Errorf("%w: snapshot %s: environment variable %q is not set", ErrInvalidSpec, key, cfg.Environment)
+			return cfg, fmt.Errorf("%w: snapshot %s: its environment variable is not set", ErrInvalidSpec, key)
 		}
 		cfg.Environment = "OFELIA_SNAPSHOT_" + strings.ToUpper(shortRevision([]byte(key)))
 		environment[cfg.Environment] = value
@@ -250,24 +251,27 @@ func captureFileObject(cfg types.FileObjectConfig, key string, env types.Mapping
 	return cfg, nil
 }
 
+// errNotRegular refuses a config or secret file that is a directory or a device.
+var errNotRegular = errors.New("configuration input must be a regular file")
+
 // captureSnapshotFile reads bytes and access metadata from the same opened regular inode, avoiding path
 // replacement between content capture and identity inspection.
 func captureSnapshotFile(path string) (domain.ComposeSnapshotFile, error) {
 	file, err := os.Open(path) // #nosec G304 -- registered Compose config/secret input, read at acceptance
 	if err != nil {
-		return domain.ComposeSnapshotFile{}, fmt.Errorf("open configuration input: %w", err)
+		return domain.ComposeSnapshotFile{}, fmt.Errorf("open: %w", withoutPath(err))
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return domain.ComposeSnapshotFile{}, fmt.Errorf("inspect configuration input: %w", err)
+		return domain.ComposeSnapshotFile{}, fmt.Errorf("inspect: %w", withoutPath(err))
 	}
 	if !info.Mode().IsRegular() {
-		return domain.ComposeSnapshotFile{}, fmt.Errorf("%w: configuration input must be a regular file", ErrInvalidSpec)
+		return domain.ComposeSnapshotFile{}, errNotRegular
 	}
 	content, err := io.ReadAll(file)
 	if err != nil {
-		return domain.ComposeSnapshotFile{}, fmt.Errorf("read configuration input: %w", err)
+		return domain.ComposeSnapshotFile{}, fmt.Errorf("read: %w", withoutPath(err))
 	}
 	uid, gid := snapshotFileIdentity(info)
 	return domain.ComposeSnapshotFile{Content: content, Mode: uint32(info.Mode().Perm()), UID: uid, GID: gid}, nil
