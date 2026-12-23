@@ -217,7 +217,8 @@ Use `--json` for machine-readable output suitable for monitoring integrations.
 ### Environment variables
 
 You can configure the same options with environment variables. When set,
-they override values from the config file and Docker labels.
+they override values from the config file and Docker labels, except for the
+switches described under [Configuration precedence](#configuration-precedence).
 
 | Variable | Corresponding flag | Description |
 | --- | --- | --- |
@@ -243,6 +244,12 @@ Ofelia merges options from multiple sources in the following order. Values from 
 3. Docker labels
 4. Command-line flags
 5. Environment variables
+
+The switches `enable-web`, `web-auth-enabled`, `enable-metrics` and
+`enable-pprof` are on as soon as one source turns them on: a flag or an
+environment variable set to `false` does not turn off what `config.ini` turns
+on. `OFELIA_DOCKER_EVENTS` and `OFELIA_DOCKER_INCLUDE_STOPPED` override the file
+in both directions.
 
 The daemon watches `config.ini` and reloads it automatically when the file changes.
 

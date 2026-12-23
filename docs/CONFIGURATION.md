@@ -18,6 +18,8 @@ Ofelia supports multiple configuration methods that can be used independently or
 3. INI configuration file
 4. Docker labels
 
+The switches `enable-web`, `web-auth-enabled`, `enable-metrics` and `enable-pprof` are on as soon as one source turns them on: `OFELIA_ENABLE_WEB=false` does not turn off `enable-web = true` in the INI file. `OFELIA_DOCKER_EVENTS` and `OFELIA_DOCKER_INCLUDE_STOPPED` override the INI file in both directions.
+
 **Job state** uses a separate precedence — for jobs with the same name across sources:
 
 1. **API state file** (`--state-file`) — highest; persisted API/UI mutations are authoritative for their own job names
