@@ -25,7 +25,9 @@ func (c *Config) MarshalJSON() ([]byte, error) {
 	}
 	sources := strings.Split(global.TrustedPresetSources, ",")
 	for i, source := range sources {
-		sources[i] = middlewares.RedactPreset(source)
+		// The spaces around an entry are not part of it.
+		entry := strings.TrimSpace(source)
+		sources[i] = strings.Replace(source, entry, middlewares.RedactPreset(entry), 1)
 	}
 	global.TrustedPresetSources = strings.Join(sources, ",")
 

@@ -22,7 +22,7 @@ func TestPresetURL_CredentialsAreNotShown(t *testing.T) {
 	var logged bytes.Buffer
 	cfg.logger = slog.New(slog.NewTextHandler(&logged, nil))
 	reload("[global]\nwebhook-webhooks = remote, plain\nwebhook-default-preset = " + url +
-		"\nwebhook-trusted-preset-sources = gh:org/*, " + url + "\n" +
+		"\nwebhook-trusted-preset-sources = gh:org/*, gh:org/repo/a.yaml?token=query-secret , " + url + "\n" +
 		"[webhook \"remote\"]\npreset = " + url + "\n[webhook \"plain\"]\npreset = json-post\nurl = https://example.com/\n" +
 		iniJob("ini", succeedingCommand))
 
@@ -33,7 +33,8 @@ func TestPresetURL_CredentialsAreNotShown(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, path)
 		outputs[path] = rec.Body.String()
 		assert.Contains(t, outputs[path], `"json-post"`, path)
-		assert.Contains(t, outputs[path], "gh:org/*", path)
+		assert.Contains(t, outputs[path],
+			`"gh:org/*, gh:org/repo/a.yaml?redacted , https://presets.example.com/a.yaml?redacted"`, path)
 	}
 	for name, out := range outputs {
 		assert.Contains(t, out, "presets.example.com/a.yaml", name)
