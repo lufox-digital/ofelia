@@ -860,8 +860,9 @@ Error: Too many authentication attempts
 
 **Diagnosis**:
 ```bash
-# Check rate limit status
-curl -I http://localhost:8081/api/login
+# 429: the limit is reached; 403: it is not (the request has no CSRF token).
+# The request counts as an attempt.
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8081/api/login
 ```
 
 **Solutions**:
@@ -871,7 +872,7 @@ curl -I http://localhost:8081/api/login
 2. **Adjust rate limit**:
    ```go
    // In configuration (if exposed)
-   max-login-attempts = 10  # Increase from 5
+   web-max-login-attempts = 10  # Increase from 5
    ```
 
 3. **Check for brute force attack**:
@@ -894,8 +895,8 @@ curl -I http://localhost:8081/api/login
 # List all jobs
 curl http://localhost:8081/api/jobs
 
-# Check job status
-curl http://localhost:8081/api/jobs/backup-db
+# Check the last run of one job
+curl -s http://localhost:8081/api/jobs | jq '.[] | select(.name == "backup-db")'
 
 # Check scheduler logs
 docker logs ofelia | grep "backup-db"

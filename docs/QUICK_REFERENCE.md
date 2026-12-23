@@ -305,12 +305,15 @@ POST   /api/logout             # Logout
 
 # Jobs
 GET    /api/jobs               # List all jobs
-GET    /api/jobs/{name}        # Get job details
-POST   /api/jobs/{name}/run    # Trigger job manually
-PUT    /api/jobs/{name}        # Update job
-DELETE /api/jobs/{name}        # Remove job
 GET    /api/jobs/{name}/history  # Execution history
 GET    /api/jobs/removed       # Removed jobs
+GET    /api/jobs/disabled      # Disabled jobs
+POST   /api/jobs/run           # Trigger job manually
+POST   /api/jobs/disable       # Disable job
+POST   /api/jobs/enable        # Enable job
+POST   /api/jobs/create        # Create job
+POST   /api/jobs/update        # Update job
+POST   /api/jobs/delete        # Remove job
 
 # Config & Health
 GET    /api/config             # Current configuration

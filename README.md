@@ -369,11 +369,16 @@ docker run -it --rm \
 ```
 
 Global options are read only from labels of a container with
-`ofelia.enabled=true` and `ofelia.service=true`, and only options that are safe
-to take from a label: logging, `max-runtime`, mail, and parts of the save and
-webhook options. Ofelia ignores every other global label with a warning. The web
-UI, pprof and `save-folder` are among them; set these in the INI file, or the
-servers with flags or environment variables.
+`ofelia.enabled=true` and `ofelia.service=true`, and only these:
+
+- `log-level`, `max-runtime`, `notification-cooldown`, `enable-strict-validation`
+- the mail options: `smtp-*`, `email-*`, `mail-only-on-error`, `mail-output-in-body`
+- `save-only-on-error`, `restore-history`, `restore-history-max-age`
+- `webhook-webhooks`, `webhook-preset-cache-ttl`, `webhook-default-preset`
+
+Ofelia ignores every other global label with a warning. The web UI, pprof and
+`save-folder` are among them; set these in the INI file, or the servers with
+flags or environment variables.
 
 Labels format: `ofelia.<JOB_TYPE>.<JOB_NAME>.<JOB_PARAMETER>=<PARAMETER_VALUE>`.
 Job labels take the same parameters as the INI file. By default, Ofelia refuses `job-local` and `job-compose` from labels, and jobs that mount host paths; see [Security](docs/SECURITY.md).

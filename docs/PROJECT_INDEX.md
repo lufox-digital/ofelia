@@ -140,10 +140,13 @@ ofelia_circuit_breaker_*       # Circuit breaker states
 
 ### Job Management
 - `GET /api/jobs`: List all jobs
-- `GET /api/job/{name}`: Get job details
-- `POST /api/job/{name}/run`: Trigger job execution
-- `PUT /api/job/{name}`: Update job configuration
-- `DELETE /api/job/{name}`: Remove job
+- `GET /api/jobs/{name}/history`: Get the past runs of a job
+- `GET /api/jobs/removed`, `GET /api/jobs/disabled`: List removed or disabled jobs
+- `POST /api/jobs/run`: Trigger job execution
+- `POST /api/jobs/disable`, `POST /api/jobs/enable`: Disable or enable a job
+- `POST /api/jobs/create`, `POST /api/jobs/update`, `POST /api/jobs/delete`: Manage jobs of the API
+
+The `POST` requests name the job in their JSON body, see [API.md](API.md).
 
 ### Authentication
 - `GET /api/csrf-token`: Single-use token the login requires
