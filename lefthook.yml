@@ -83,11 +83,12 @@ commit-msg:
       run: |
         echo "📝 Validating commit message format..."
 
-        # Read commit message
+        # Read commit message. Never pass it to echo: the echo of dash, the
+        # sh of Debian and Ubuntu, interprets backslash escapes in it.
         msg=$(cat {1})
 
         # Skip merge commits
-        if echo "$msg" | grep -q "^Merge"; then
+        if grep -q "^Merge" {1}; then
           echo "✅ Merge commit - skipping validation"
           exit 0
         fi
@@ -101,20 +102,20 @@ commit-msg:
 
         # Check for conventional commit format (optional but recommended)
         # Types: feat, fix, docs, style, refactor, test, chore, perf, ci, build, revert
-        if ! echo "$msg" | grep -qE "^(feat|fix|docs|style|refactor|test|chore|perf|ci|build|revert)(\(.+\))?: .+"; then
+        if ! grep -qE "^(feat|fix|docs|style|refactor|test|chore|perf|ci|build|revert)(\(.+\))?: .+" {1}; then
           echo "⚠️  Commit message doesn't follow conventional commits format"
           echo "Recommended format: <type>(<scope>): <subject>"
           echo "Example: feat(core): add new scheduler algorithm"
           echo "Types: feat, fix, docs, style, refactor, test, chore, perf, ci, build, revert"
           echo ""
-          echo "Your message: $msg"
+          printf 'Your message: %s\n' "$msg"
           echo ""
           echo "Continuing anyway, but consider using conventional commits for better changelog generation."
         fi
 
         # Block WIP commits to main/master
         current_branch=$(git rev-parse --abbrev-ref HEAD)
-        if echo "$msg" | grep -qiE "^(wip|WIP|fixup|squash)"; then
+        if grep -qiE "^(wip|WIP|fixup|squash)" {1}; then
           if [ "$current_branch" = "main" ] || [ "$current_branch" = "master" ]; then
             echo "❌ WIP/fixup/squash commits are not allowed on main/master branch"
             echo "Current branch: $current_branch"
@@ -128,14 +129,12 @@ commit-msg:
     # Enforce Developer Certificate of Origin (DCO)
     dco-signoff:
       run: |
-        msg=$(cat {1})
-
         # Skip merge commits
-        if echo "$msg" | grep -q "^Merge"; then
+        if grep -q "^Merge" {1}; then
           exit 0
         fi
 
-        if ! echo "$msg" | grep -qE "^Signed-off-by: .+ <.+>"; then
+        if ! grep -qE "^Signed-off-by: .+ <.+>" {1}; then
           echo "❌ Missing DCO sign-off!"
           echo ""
           echo "All commits must include a Signed-off-by trailer."
