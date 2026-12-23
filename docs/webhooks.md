@@ -202,6 +202,12 @@ When both INI and Docker labels define a webhook with the same name, the **INI c
 
 When Docker container events are enabled (`--docker-events`), webhook configurations from labels are automatically synced when containers start, stop, or change. If webhook labels are added or modified, the webhook manager is re-initialized and all job middlewares are rebuilt.
 
+A reload of the INI file does the same for new and changed `[webhook "name"]` sections,
+for `webhook-webhooks` and for the `webhooks` of a job, also when the daemon started
+without a webhook. A job whose `webhooks` changed is not restarted. A section
+that is removed from the file stays defined until the daemon restarts; remove its name
+from `webhook-webhooks` and from the jobs to stop it at once.
+
 ## Bundled Presets
 
 Ofelia includes presets for popular notification services:
@@ -253,6 +259,21 @@ webhooks = slack-alerts, discord-notify
 ```
 
 Multiple webhooks can be assigned (comma-separated).
+
+Jobs created through the web API, and jobs restored from the state file, cannot name
+webhooks; they send the global ones of `webhook-webhooks`.
+
+### Repeated errors
+
+`notification-cooldown` in `[global]` also applies to webhooks: a webhook does not report
+the same error of the same job again until the cooldown has passed. Each webhook has a
+cooldown of its own, and runs without an error are always reported to a webhook whose
+`trigger` includes them.
+
+The cooldown of a job ends early when a run succeeds, whatever the `trigger` of the webhook:
+the next failure is reported again by mail and by each webhook whose `trigger` includes
+failures. A skipped run does not end the cooldown. A failure that no retry could deliver
+does not start one.
 
 ### Global Settings
 

@@ -13,6 +13,7 @@ import (
 
 	ini "gopkg.in/ini.v1"
 
+	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/middlewares"
 )
 
@@ -61,6 +62,12 @@ func NewWebhookConfigs() *WebhookConfigs {
 		Global:   middlewares.DefaultWebhookGlobalConfig(),
 		Webhooks: make(map[string]*middlewares.WebhookConfig),
 	}
+}
+
+// inUse reports whether a webhook is defined or named for every job. A name
+// without a definition needs the manager too, which reports it for each job.
+func (wc *WebhookConfigs) inUse() bool {
+	return wc != nil && (len(wc.Webhooks) > 0 || len(middlewares.ParseWebhookNames(wc.Global.Webhooks)) > 0)
 }
 
 // InitManager initializes the webhook manager with the parsed
@@ -203,12 +210,24 @@ func applyWebhookINIInts(section *ini.Section, config *middlewares.WebhookConfig
 type JobWebhookConfig struct {
 	// Webhooks is a comma-separated list of webhook names for this job
 	Webhooks string `gcfg:"webhooks" mapstructure:"webhooks"`
+	// mu guards Webhooks of a registered job: a reload changes it while a run
+	// that ends may encode the job.
+	mu sync.RWMutex
 }
+
+// RLock takes the read lock of the job's webhooks, for encoding the job.
+func (c *JobWebhookConfig) RLock() { c.mu.RLock() }
+
+// RUnlock releases the read lock RLock took.
+func (c *JobWebhookConfig) RUnlock() { c.mu.RUnlock() }
 
 // GetWebhookNames returns the list of webhook names for a job
 func (c *JobWebhookConfig) GetWebhookNames() []string {
 	return middlewares.ParseWebhookNames(c.Webhooks)
 }
+
+// webhookConfig gives code for all job types access to the webhooks setting.
+func (c *JobWebhookConfig) webhookConfig() *JobWebhookConfig { return c }
 
 // syncWebhookConfigs detects changes in label-defined webhooks and re-initializes
 // the webhook manager if needed (called during container update events).
@@ -222,7 +241,7 @@ func (c *Config) syncWebhookConfigs(parsed *WebhookConfigs) {
 	}
 
 	// Re-initialize webhook manager with updated configs
-	if err := c.WebhookConfigs.InitManager(); err != nil {
+	if err := c.initWebhookManager(); err != nil {
 		c.logger.Error(fmt.Sprintf("Failed to re-initialize webhook manager: %v", err))
 		return
 	}
@@ -292,19 +311,48 @@ func webhookConfigChanged(a, b *middlewares.WebhookConfig) bool {
 		a.Device != b.Device
 }
 
+// apiJob is a job from the web API or the state file: a core job, which has
+// only global middlewares (see BuildAPIJob).
+type apiJob interface {
+	core.Job
+	ResetMiddlewares(...core.Middleware)
+}
+
 // rebuildAllMiddlewares resets and rebuilds scheduler and job middlewares.
-// Used after webhook config changes to re-attach updated webhook middlewares.
+// Used after webhook or [global] changes to re-attach updated middlewares.
 func (c *Config) rebuildAllMiddlewares() {
 	c.sh.ResetMiddlewares()
 	c.buildSchedulerMiddlewares(c.sh)
-	wm := c.getWebhookManager()
-	// All jobs (including disabled/paused) remain in Jobs, so one loop suffices.
-	for _, j := range c.sh.Jobs {
-		if jc, ok := j.(jobConfig); ok {
-			jc.ResetMiddlewares()
-			jc.buildMiddlewares(c.logger, wm)
-			j.Use(c.sh.Middlewares()...)
-		}
+	// All jobs (including disabled/paused) need middleware updates. One
+	// snapshot, so that a job paused or resumed meanwhile is not missed.
+	active, disabled, _ := c.sh.GetJobSnapshot()
+	for _, j := range append(active, disabled...) {
+		c.rebuildMiddlewares(j)
+	}
+}
+
+// rebuildMiddlewares replaces the middleware chain of a registered job in one
+// step. The caller holds c.mu.
+func (c *Config) rebuildMiddlewares(j core.Job) {
+	switch j := j.(type) {
+	case jobConfig:
+		j.buildMiddlewares(c.logger, c.getWebhookManager(), c.sh.Middlewares()...)
+	case apiJob:
+		j.ResetMiddlewares(append(c.globalWebhookMiddlewares(j.GetName()), c.sh.Middlewares()...)...)
+	}
+}
+
+// RefreshJobMiddlewares gives the job registered as name the current
+// middlewares. Whoever registers a job from BuildAPIJob calls it afterwards: a
+// reload in between updates the registered jobs only and misses this one.
+func (c *Config) RefreshJobMiddlewares(name string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.sh == nil {
+		return
+	}
+	if j := c.sh.GetAnyJob(name); j != nil {
+		c.rebuildMiddlewares(j)
 	}
 }
 

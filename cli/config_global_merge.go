@@ -264,6 +264,21 @@ func (c *Config) applyAllowListedGlobals(parsed *Config) bool {
 	return changed
 }
 
+// mergeLabelGlobals merges globals from container labels into c, a config read
+// from the INI file, with the precedence of boot. The labels were checked and
+// reported when they were read, so an error is not reported again.
+func (c *Config) mergeLabelGlobals(globals map[string]any) {
+	if len(globals) == 0 {
+		return
+	}
+	labels := newScratchConfig(c)
+	if _, err := decodeWithMetadata(globals, &labels.Global); err == nil {
+		applyGlobalWebhookLabels(labels, globals)
+	}
+	_ = c.applyAllowListedGlobals(labels)
+	mergeWebhookGlobals(c.WebhookConfigs.Global, labels.WebhookConfigs.Global)
+}
+
 // refreshRuntimeKnobsAfterGlobalMerge hands the scheduler the current
 // [global] max-runtime and re-applies the two process-wide knobs
 // (log level, notification deduplicator) that were already initialized from

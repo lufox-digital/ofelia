@@ -251,6 +251,7 @@ func (c *DaemonCommand) setupWebServer() error {
 	}
 	if c.config != nil {
 		c.webServer.SetJobBuilder(c.config.BuildAPIJob)
+		c.webServer.SetJobRegisteredHook(c.config.RefreshJobMiddlewares)
 		c.webServer.SetNameReleasedHook(c.config.RegisterConfiguredJob)
 	}
 
@@ -638,6 +639,9 @@ func (c *DaemonCommand) restoreJobHistory(config *Config) {
 // the old job is registered again when the scheduler refuses the record. In
 // that case only, the old job is also listed as removed.
 func (c *DaemonCommand) applyPersistedJob(name string, job core.Job) error {
+	if c.config != nil {
+		defer c.config.RefreshJobMiddlewares(name)
+	}
 	existing := c.scheduler.GetAnyJob(name)
 	switch {
 	case existing == nil:

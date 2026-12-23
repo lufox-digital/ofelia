@@ -6,6 +6,8 @@ package middlewares
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,17 +38,26 @@ func NewNotificationDedup(cooldown time.Duration) *NotificationDedup {
 // true (no deduplication for success). Failed executions are deduplicated
 // based on job name, command, and error message.
 func (d *NotificationDedup) ShouldNotify(ctx *core.Context) bool {
+	_, ok := d.reserve("", ctx)
+	return ok
+}
+
+// reserve is ShouldNotify for one of several channels that share the
+// deduplicator, such as the webhooks of a job. Each channel has a cooldown of
+// its own: a failure that one webhook reported is still new to the next one.
+// It also returns the time of the reservation, which release takes.
+func (d *NotificationDedup) reserve(channel string, ctx *core.Context) (time.Time, bool) {
 	// Disabled dedup - always notify
-	if d.cooldown == 0 {
-		return true
+	if d == nil || d.cooldown == 0 {
+		return time.Time{}, true
 	}
 
 	// Always notify for successful executions
 	if !ctx.Execution.Failed {
-		return true
+		return time.Time{}, true
 	}
 
-	key := d.generateKey(ctx)
+	key := d.generateKey(ctx) + channel
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -57,26 +68,62 @@ func (d *NotificationDedup) ShouldNotify(ctx *core.Context) bool {
 	// First occurrence or cooldown expired
 	if !exists || now.Sub(lastNotified) >= d.cooldown {
 		d.entries[key] = now
-		return true
+		return now, true
 	}
 
 	// Within cooldown period - suppress notification
-	return false
+	return time.Time{}, false
+}
+
+// release takes back the reservation made at the given time for a notification
+// that was not delivered, so that the next failure is reported. A reservation
+// that a later run made since stays.
+func (d *NotificationDedup) release(channel string, ctx *core.Context, reserved time.Time) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if key := d.generateKey(ctx) + channel; d.entries[key].Equal(reserved) {
+		delete(d.entries, key)
+	}
+}
+
+// endAfterSuccess ends the cooldown of every error of the job, on all
+// channels, when its run succeeded: a failure after a success is news. A
+// skipped run says nothing about the job and ends nothing. An error reported
+// after the run ended, by a later run, keeps its cooldown.
+func (d *NotificationDedup) endAfterSuccess(ctx *core.Context) {
+	if d == nil || ctx.Execution.Failed || ctx.Execution.Skipped {
+		return
+	}
+	prefix := d.jobKey(ctx)
+	end := ctx.Execution.Date.Add(ctx.Execution.Duration)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	maps.DeleteFunc(d.entries, func(key string, reserved time.Time) bool {
+		return strings.HasPrefix(key, prefix) && !reserved.After(end)
+	})
+}
+
+// jobKey identifies the job by name and command.
+func (d *NotificationDedup) jobKey(ctx *core.Context) string {
+	h := sha256.New()
+	h.Write([]byte(ctx.Job.GetName()))
+	h.Write([]byte(ctx.Job.GetCommand()))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // generateKey creates a unique key for deduplication based on job name,
 // command, and error message. This ensures that different errors from
 // the same job or same errors from different jobs are tracked separately.
+// It starts with the jobKey, by which endAfterSuccess finds the entries.
 func (d *NotificationDedup) generateKey(ctx *core.Context) string {
 	h := sha256.New()
-	h.Write([]byte(ctx.Job.GetName()))
-	h.Write([]byte(ctx.Job.GetCommand()))
-
 	if ctx.Execution.Error != nil {
 		h.Write([]byte(ctx.Execution.Error.Error()))
 	}
-
-	return hex.EncodeToString(h.Sum(nil))
+	return d.jobKey(ctx) + hex.EncodeToString(h.Sum(nil))
 }
 
 // Cleanup removes expired entries from the deduplication map.

@@ -6,10 +6,12 @@ package middlewares
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -195,19 +197,26 @@ func (w *Webhook) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	// Before the trigger check: a webhook that reports only errors has to
+	// report the next one after a success.
+	w.Config.Dedup.endAfterSuccess(ctx)
+
 	// Check if we should notify based on trigger configuration
 	if !w.Config.ShouldNotify(ctx.Execution.Failed, ctx.Execution.Skipped) {
 		return err
 	}
 
 	// Check deduplication - suppress duplicate error notifications
-	if w.Config.Dedup != nil && ctx.Execution.Failed && !w.Config.Dedup.ShouldNotify(ctx) {
+	channel := "webhook:" + w.Config.Name
+	reserved, ok := w.Config.Dedup.reserve(channel, ctx)
+	if !ok {
 		ctx.Logger.Debug(fmt.Sprintf("Webhook %q notification suppressed (duplicate within cooldown)", w.Config.Name))
 		return err
 	}
 
 	// Send webhook with retry logic
 	if webhookErr := w.sendWithRetry(ctx); webhookErr != nil {
+		w.Config.Dedup.release(channel, ctx, reserved)
 		ctx.Logger.Error("Webhook error", "webhook", w.Config.Name, "error", webhookErr)
 	}
 
@@ -237,7 +246,7 @@ func (w *Webhook) sendWithRetry(ctx *core.Context) error {
 			}
 		}
 
-		if err := w.send(ctx); err != nil {
+		if err := withoutURL(w.send(ctx)); err != nil {
 			lastErr = err
 			ctx.Logger.Debug(fmt.Sprintf("Webhook %q: attempt %d failed: %v", w.Config.Name, attempt+1, err))
 			continue
@@ -248,6 +257,16 @@ func (w *Webhook) sendWithRetry(ctx *core.Context) error {
 	}
 
 	return fmt.Errorf("all %d attempts failed, last error: %w", w.Config.RetryCount+1, lastErr)
+}
+
+// withoutURL reduces an error that names the URL of a request to the operation
+// and its cause: the path of a webhook URL is a secret for services such as
+// Slack, and the error is logged.
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("%s: %w", strings.ToLower(urlErr.Op), urlErr.Err)
+	}
+	return err
 }
 
 // send performs the actual HTTP request
@@ -309,7 +328,7 @@ func (w *Webhook) send(ctx *core.Context) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	ctx.Logger.Debug(fmt.Sprintf("Webhook %q sent successfully to %s", w.Config.Name, targetURL))
+	ctx.Logger.Debug(fmt.Sprintf("Webhook %q sent successfully", w.Config.Name))
 	return nil
 }
 
@@ -400,6 +419,9 @@ type WebhookManager struct {
 	webhooks     map[string]*WebhookConfig
 	presetLoader *PresetLoader
 	globalConfig *WebhookGlobalConfig
+	// dedup is handed to every webhook GetMiddlewares builds; nil without
+	// a notification-cooldown.
+	dedup *NotificationDedup
 
 	// httpClients caches *http.Client per webhook Timeout so reconciles
 	// (cli.Config.rebuildAllMiddlewares after a Docker label change or
@@ -502,6 +524,13 @@ func (m *WebhookManager) AdoptClientCacheFrom(prior *WebhookManager) {
 	m.mu.Unlock()
 }
 
+// SetDedup sets the deduplicator of the webhooks GetMiddlewares builds from
+// now on. Like the webhooks map it is not locked: the caller must not run it
+// concurrently with GetMiddlewares.
+func (m *WebhookManager) SetDedup(dedup *NotificationDedup) {
+	m.dedup = dedup
+}
+
 // Register adds a webhook configuration
 func (m *WebhookManager) Register(config *WebhookConfig) error {
 	if config.Name == "" {
@@ -532,11 +561,19 @@ func (m *WebhookManager) GetMiddlewares(names []string) ([]core.Middleware, erro
 			return nil, fmt.Errorf("webhook %q not found", name)
 		}
 
+		// The middleware gets a copy: a run reads its configuration while a
+		// reload builds the next middleware from the registered one, and the
+		// defaults filled in below must not make that one look changed.
+		own := *config
+		if m.dedup != nil {
+			own.Dedup = m.dedup
+		}
+
 		// newWebhookWithClient handles ApplyDefaults internally; pass a
 		// nil client so it can decide whether to source one from the
 		// cache after validation succeeds (so a bad-config error never
 		// mints a client). See managerClientGetter below.
-		middleware, err := newWebhookWithClient(config, m.presetLoader, nil, m.cachedClient)
+		middleware, err := newWebhookWithClient(&own, m.presetLoader, nil, m.cachedClient)
 		if err != nil {
 			return nil, fmt.Errorf("create webhook %q: %w", name, err)
 		}

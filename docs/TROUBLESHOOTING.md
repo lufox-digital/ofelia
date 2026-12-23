@@ -1521,7 +1521,8 @@ docker inspect --format '{{json .Config.Labels}}' ofelia-service | jq 'to_entrie
    in the `webhooks:` string. Permanent fix: upgrade to the next release
    ([#670](https://github.com/lufox-digital/ofelia/issues/670)). After upgrade,
    webhook-attach failures (unknown name, preset-load failure, missing
-   required variable) are logged at `ERROR` level keyed by job name —
+   required variable) are logged at `ERROR` level with the job and the
+   webhook; the other webhooks of the job still fire —
    `docker logs ofelia 2>&1 | grep "webhook middleware attach failed"`.
 
 ### Output Saving Issues

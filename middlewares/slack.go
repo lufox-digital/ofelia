@@ -44,7 +44,7 @@ type SlackConfig struct {
 // for other services (Discord, Teams, ntfy, Pushover, PagerDuty, Gotify, etc.)
 func NewSlack(c *SlackConfig) core.Middleware {
 	var m core.Middleware
-	if !IsEmpty(c) {
+	if !IsEmpty(c) && c.SlackWebhook != "" {
 		// Deprecation warning is now handled centrally by cli/deprecations.go.
 		// Route the fallback HTTP client through the shared webhook
 		// TransportFactory so the (deprecated) Slack middleware inherits the
@@ -77,6 +77,7 @@ func (m *Slack) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	m.Dedup.endAfterSuccess(ctx)
 	shouldNotify := ctx.Execution.Failed || !boolVal(m.SlackOnlyOnError)
 	if shouldNotify {
 		// Check deduplication - suppress duplicate error notifications

@@ -6,7 +6,6 @@ package middlewares
 import (
 	"bytes"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -202,15 +201,18 @@ func (m *Mail) Run(ctx *core.Context) error {
 	err := ctx.Next()
 	ctx.Stop(err)
 
+	m.Dedup.endAfterSuccess(ctx)
 	if !ctx.Execution.Failed && boolVal(m.MailOnlyOnError) {
 		return err
 	}
 	// Check deduplication - suppress duplicate error notifications
-	if m.Dedup != nil && ctx.Execution.Failed && !m.Dedup.ShouldNotify(ctx) {
+	reserved, ok := m.Dedup.reserve("", ctx)
+	if !ok {
 		ctx.Logger.Debug("Mail notification suppressed (duplicate within cooldown)")
 		return err
 	}
 	if mailErr := m.sendMail(ctx); mailErr != nil {
+		m.Dedup.release("", ctx, reserved)
 		ctx.Logger.Error(fmt.Sprintf("Mail error: %q", mailErr))
 	}
 	return err
@@ -231,12 +233,7 @@ func (m *Mail) sendMail(ctx *core.Context) error {
 	}
 
 	msg.Attach(base+".stderr.json", mail.SetCopyFunc(func(w io.Writer) error {
-		js, _ := json.MarshalIndent(map[string]any{
-			notificationVarJob:       ctx.Job,
-			notificationVarExecution: ctx.Execution,
-		}, "", "  ")
-
-		if _, err := w.Write(js); err != nil {
+		if _, err := w.Write(encodeRun(ctx)); err != nil {
 			return fmt.Errorf("write json attachment: %w", err)
 		}
 		return nil

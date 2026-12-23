@@ -4,7 +4,6 @@
 package middlewares
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -190,12 +189,7 @@ func (m *Save) saveToDisk(ctx *core.Context) error {
 }
 
 func (m *Save) saveContextToDisk(ctx *core.Context, filename string, mode os.FileMode) error {
-	js, _ := json.MarshalIndent(map[string]any{
-		notificationVarJob:       ctx.Job,
-		notificationVarExecution: ctx.Execution,
-	}, "", "  ")
-
-	if err := m.writeFile(js, filename, mode); err != nil {
+	if err := m.writeFile(encodeRun(ctx), filename, mode); err != nil {
 		return fmt.Errorf("write json file: %w", err)
 	}
 	return nil

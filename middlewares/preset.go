@@ -494,7 +494,7 @@ func (p *Preset) BuildURL(config *WebhookConfig) (string, error) {
 
 	// Check for unreplaced variables
 	if strings.Contains(url, "{") && strings.Contains(url, "}") {
-		return "", fmt.Errorf("URL contains unreplaced variables: %s", url)
+		return "", fmt.Errorf("URL contains unreplaced variables: %s", p.URLScheme)
 	}
 
 	return url, nil
