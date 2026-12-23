@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"runtime"
 	"slices"
@@ -267,11 +268,17 @@ func sharePort(a, b string) bool {
 }
 
 // canListenOn reports whether addr has the form net.Listen accepts, which
-// allows more than the validator, such as an IPv6 address.
+// allows more than the validator, such as an IPv6 address. A host name is not
+// looked up: the daemon can run where it is known.
 func canListenOn(addr string) bool {
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return false
+	}
+	if strings.Contains(host, ":") {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return false
+		}
 	}
 	_, err = net.DefaultResolver.LookupPort(context.Background(), "tcp", port)
 	return err == nil
