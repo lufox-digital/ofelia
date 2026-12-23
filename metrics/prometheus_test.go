@@ -211,7 +211,6 @@ func TestDefaultMetricsInitialization(t *testing.T) {
 		"ofelia_jobs_running",
 		"ofelia_job_duration_seconds",
 		"ofelia_up",
-		"ofelia_restarts_total",
 		"ofelia_http_requests_total",
 		"ofelia_http_request_duration_seconds",
 		"ofelia_docker_operations_total",
@@ -289,7 +288,7 @@ func TestContainerMonitorMetrics(t *testing.T) {
 
 func TestJobRetryMetrics(t *testing.T) {
 	mc := NewCollector()
-	mc.InitDefaultMetrics()
+	mc.RegisterRetryMetrics()
 
 	// Test successful retry
 	mc.RecordJobRetry("test-job", 1, true)
@@ -721,6 +720,7 @@ func TestRecordJobStart(t *testing.T) {
 
 	// Record a job start
 	mc.RecordJobStart("test-job")
+	mc.RecordRunStart()
 
 	// Verify counter incremented
 	if mc.metrics["ofelia_cron_jobs_started_total"].Value != 1 {
@@ -736,6 +736,7 @@ func TestRecordJobStart(t *testing.T) {
 
 	// Record another job start
 	mc.RecordJobStart("another-job")
+	mc.RecordRunStart()
 
 	if mc.metrics["ofelia_cron_jobs_started_total"].Value != 2 {
 		t.Errorf("Expected started counter to be 2, got %f",
@@ -753,6 +754,7 @@ func TestRecordJobComplete(t *testing.T) {
 
 	// Simulate a running job first
 	mc.RecordJobStart("test-job")
+	mc.RecordRunStart()
 	if mc.getGaugeValue("ofelia_jobs_running") != 1 {
 		t.Fatalf("Expected running gauge to be 1 after start, got %f",
 			mc.getGaugeValue("ofelia_jobs_running"))
@@ -760,6 +762,7 @@ func TestRecordJobComplete(t *testing.T) {
 
 	// Complete the job (not panicked)
 	mc.RecordJobComplete("test-job", 1.5, false)
+	mc.RecordRunEnd(1.5, false, false)
 
 	// Verify completed counter incremented
 	if mc.metrics["ofelia_cron_jobs_completed_total"].Value != 1 {
@@ -794,9 +797,11 @@ func TestRecordJobComplete_Panicked(t *testing.T) {
 	mc.InitDefaultMetrics()
 
 	mc.RecordJobStart("panicked-job")
+	mc.RecordRunStart()
 
 	// Complete the job with panicked=true
 	mc.RecordJobComplete("panicked-job", 0.5, true)
+	mc.RecordRunEnd(0.5, true, false)
 
 	// Verify panicked counter IS incremented
 	if mc.metrics["ofelia_cron_jobs_panicked_total"].Value != 1 {
@@ -851,7 +856,9 @@ func TestRecordJobStartCompleteLifecycle(t *testing.T) {
 	// Simulate a full job lifecycle: schedule -> start -> complete
 	mc.RecordJobScheduled("lifecycle-job")
 	mc.RecordJobStart("lifecycle-job")
+	mc.RecordRunStart()
 	mc.RecordJobComplete("lifecycle-job", 2.0, false)
+	mc.RecordRunEnd(2.0, false, false)
 
 	// Verify all counters
 	if mc.metrics["ofelia_cron_jobs_scheduled_total"].Value != 1 {
