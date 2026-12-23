@@ -185,10 +185,10 @@
 - **Tests**: [`middlewares/mail_test.go`](../middlewares/mail_test.go)
 - **Configuration**: [Email Config](./CONFIGURATION.md#email-notifications)
 
-### Slack Integration
-- **Implementation**: [`middlewares/slack.go`](../middlewares/slack.go)
-- **Tests**: [`middlewares/slack_test.go`](../middlewares/slack_test.go)
-- **Configuration**: [Slack Config](./CONFIGURATION.md#slack-notifications)
+### Webhook Notifications (Slack and others)
+- **Implementation**: [`middlewares/webhook.go`](../middlewares/webhook.go)
+- **Tests**: [`middlewares/webhook_test.go`](../middlewares/webhook_test.go)
+- **Configuration**: [Webhook Documentation](./webhooks.md)
 
 ### Output Persistence
 - **Save Middleware**: [`middlewares/save.go`](../middlewares/save.go)

@@ -23,7 +23,7 @@ func (k *keyedFakeMiddleware) Key() string          { return k.key }
 // unkeyedFakeMiddleware exercises the legacy type-string fallback path.
 // It does NOT implement Key(); middlewareContainer.Use must then dedup by
 // reflect.TypeOf(m).String() so the existing 1-per-type middlewares
-// (Slack, Mail, Save, Overlap) keep their current semantics.
+// (Mail, Save, Overlap) keep their current semantics.
 type unkeyedFakeMiddleware struct {
 	name string
 }
@@ -107,7 +107,7 @@ func TestMiddlewareContainer_Use_SameKeyDedups(t *testing.T) {
 // TestMiddlewareContainer_Use_UnkeyedFallsBackToType pins the legacy
 // behavior for middlewares that do not implement Key(): two distinct
 // instances of the same Go type collapse into the first. This preserves
-// the Slack/Mail/Save/Overlap "1-per-type" semantics so j.Use(s.Middlewares()...)
+// the Mail/Save/Overlap "1-per-type" semantics so j.Use(s.Middlewares()...)
 // propagation does not silently double-send notifications.
 func TestMiddlewareContainer_Use_UnkeyedFallsBackToType(t *testing.T) {
 	t.Parallel()

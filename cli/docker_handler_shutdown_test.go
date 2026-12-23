@@ -29,10 +29,7 @@ func TestDockerHandler_Shutdown(t *testing.T) {
 					context.Background(),
 					&dummyNotifier{},
 					test.NewTestLogger(),
-					&DockerConfig{
-						PollInterval:   1 * time.Second,
-						DisablePolling: true,
-					},
+					&DockerConfig{},
 					mockProvider,
 				)
 				return handler

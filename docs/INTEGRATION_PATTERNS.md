@@ -24,8 +24,13 @@ Real-world integration scenarios, best practices, and configuration patterns for
 
 ```ini
 [global]
-slack-webhook = https://hooks.slack.com/services/YOUR/WEBHOOK/URL
-slack-only-on-error = false
+webhook-webhooks = slack
+
+[webhook "slack"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = always
 
 [job-exec "postgres-backup"]
 schedule = 0 2 * * *  # 2 AM daily
@@ -63,7 +68,13 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
-      ofelia.slack-webhook: "https://hooks.slack.com/services/YOUR/WEBHOOK"
+      ofelia.enabled: "true"
+      ofelia.service: "true"
+      ofelia.webhook-webhooks: slack
+      ofelia.webhook.slack.preset: slack
+      ofelia.webhook.slack.id: "T00000000/B00000000000"
+      ofelia.webhook.slack.secret: "XXXXXXXXXXXXXXXXXXXXXXXX"
+      ofelia.webhook.slack.trigger: always
 ```
 
 ### Pattern: Database Maintenance
@@ -502,8 +513,13 @@ user = admin
 **With Slack Audit Trail**:
 ```ini
 [global]
-slack-webhook = https://hooks.slack.com/services/YOUR/AUDIT/WEBHOOK
-slack-only-on-error = false  # Notify all executions
+webhook-webhooks = slack-audit
+
+[webhook "slack-audit"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = always  # Notify all executions
 
 [job-exec "user-data-export"]
 schedule = 0 4 * * 0  # Weekly

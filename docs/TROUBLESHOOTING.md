@@ -1436,8 +1436,8 @@ silently weaken transport security based on a typo.
 
 **Symptoms**:
 ```
-Error: Slack webhook URL is invalid
-Error: Post request timeout
+Option 'slack-webhook' (...) was removed in v2.0.0 and is ignored.
+Webhook error webhook=slack error=...
 ```
 
 **Diagnosis**:
@@ -1450,10 +1450,15 @@ curl -X POST $SLACK_WEBHOOK \
 
 **Solutions**:
 
-1. **Invalid webhook URL**:
+1. **Removed option or wrong webhook settings**: replace `slack-webhook` as in
+   [Migration from slack-webhook](./webhooks.md#migration-from-slack-webhook), and
+   check that `id` and `secret` are the parts of the URL:
    ```ini
-   # Ensure full URL with https://
-   slack-webhook = https://hooks.slack.com/services/XXX/YYY/ZZZ
+   # https://hooks.slack.com/services/<id>/<secret>, where the id is T.../B...
+   [webhook "slack"]
+   preset = slack
+   id = T00000000/B00000000000
+   secret = XXXXXXXXXXXXXXXXXXXXXXXX
    ```
 
 2. **Network timeout**:
@@ -1466,7 +1471,7 @@ curl -X POST $SLACK_WEBHOOK \
 
 3. **Webhook expired or revoked**:
    - Generate new webhook in Slack settings
-   - Update configuration with new URL
+   - Update `id` and `secret` from the new URL
 
 ### Webhook Notifications Not Working
 

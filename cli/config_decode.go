@@ -13,15 +13,12 @@ import (
 
 // DecodeResult contains metadata from the decoding process
 type DecodeResult struct {
-	// UsedKeys contains all keys that were present in the input
-	UsedKeys map[string]bool
-
 	// UnusedKeys contains keys that were in input but not matched to struct fields
 	UnusedKeys []string
 }
 
 // decodeWithMetadata decodes input into output while tracking key metadata.
-// This enables detection of unknown keys (typos) and presence-based deprecation checks.
+// This enables detection of unknown keys (typos) and of removed options.
 func decodeWithMetadata(input map[string]any, output any) (*DecodeResult, error) {
 	var metadata mapstructure.Metadata
 
@@ -43,17 +40,7 @@ func decodeWithMetadata(input map[string]any, output any) (*DecodeResult, error)
 		return nil, fmt.Errorf("decode: %w", err)
 	}
 
-	result := &DecodeResult{
-		UsedKeys:   make(map[string]bool),
-		UnusedKeys: metadata.Unused,
-	}
-
-	// Track which keys were present in the input
-	for _, key := range metadata.Keys {
-		result.UsedKeys[normalizeKey(key)] = true
-	}
-
-	return result, nil
+	return &DecodeResult{UnusedKeys: metadata.Unused}, nil
 }
 
 // weakDecodeConsistent decodes input into output using the same options as
@@ -93,31 +80,6 @@ func normalizeKey(key string) string {
 	k = strings.ReplaceAll(k, "-", "")
 	k = strings.ReplaceAll(k, "_", "")
 	return k
-}
-
-// collectInputKeys collects all keys from a map for key presence tracking
-func collectInputKeys(input map[string]any) map[string]bool {
-	keys := make(map[string]bool)
-	for k := range input {
-		keys[normalizeKey(k)] = true
-	}
-	return keys
-}
-
-// mergeUsedKeys merges multiple DecodeResult.UsedKeys maps into one
-func mergeUsedKeys(results ...*DecodeResult) map[string]bool {
-	merged := make(map[string]bool)
-	for _, r := range results {
-		if r == nil {
-			continue
-		}
-		for k, v := range r.UsedKeys {
-			if v {
-				merged[k] = true
-			}
-		}
-	}
-	return merged
 }
 
 // extractMapstructureKeys extracts all configuration keys that mapstructure will

@@ -10,15 +10,9 @@ import (
 )
 
 // TestBuildFromString_SlackUndocumentedKeysWarn verifies that the keys which
-// docs/CONFIGURATION.md previously documented for the (deprecated) Slack
-// middleware but which have no corresponding struct field in
-// middlewares.SlackConfig produce "Unknown configuration key" warnings.
-//
-// Regression guard for issue #621: if someone re-adds the unsupported keys
-// to SlackConfig (or adds them to the docs again) without thinking through
-// the deprecation strategy, this test still locks in the rejection contract.
-// Operators following the outdated docs hit the warning - the documented
-// surface is no longer silently accepted-then-ignored. The supported path
+// docs/CONFIGURATION.md once documented for Slack, but which no version
+// read, produce "Unknown configuration key" warnings (issue #621). They are not
+// removed options: slack-webhook and slack-only-on-error are. The supported path
 // for channel routing, mentions, custom username/avatar, etc. is the
 // generic webhook system with `preset = slack`.
 //

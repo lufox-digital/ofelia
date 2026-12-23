@@ -540,7 +540,7 @@ func (cv *Validator2) validateSliceField(v *Validator, field reflect.Value, path
 func (cv *Validator2) isOptionalField(path string) bool {
 	optionalFields := []string{
 		"smtp-user", "smtp-password", "email-to", "email-from",
-		"slack-webhook", "save-folder", "save-mode", "save-folder-mode",
+		"save-folder", "save-mode", "save-folder-mode",
 		"restore-history", "restore-history-max-age",
 		"container", "service", "image", "user", "network",
 		"environment", "secrets", "volumes", "working_dir",

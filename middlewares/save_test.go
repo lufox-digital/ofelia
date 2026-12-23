@@ -26,7 +26,6 @@ func setupSaveTestContext(t *testing.T) (*core.Context, *TestJob) {
 		SMTPHost:     "test-host",
 		SMTPPassword: "secret-password",
 		SMTPUser:     "secret-user",
-		SlackWebhook: "secret-url",
 	}
 
 	sh := core.NewScheduler(newDiscardLogger())

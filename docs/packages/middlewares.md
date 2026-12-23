@@ -68,24 +68,31 @@ smtp-password = secret
 - **Body**: HTML template with execution details; with `mail-output-in-body` set, also the HTML-escaped stdout and stderr (last N lines each, marked "(truncated)" when lines were dropped)
 - **Attachments**: `job_name_execution_id.stdout.log`, `*.stderr.log` (not sent when `mail-output-in-body` is not `0`), `*.stderr.json`
 
-### 2. Slack
+### 2. Webhook
 
-Slack webhook integration for job notifications.
+Webhook notifications for Slack and other services; see [Webhook Documentation](../webhooks.md).
 
 **Configuration**:
 ```go
-type SlackConfig struct {
-    SlackWebhook     string
-    SlackOnlyOnError *bool
+type WebhookConfig struct {
+    Name       string
+    Preset     string // "slack", "discord", ...
+    ID         string
+    Secret     string
+    URL        string
+    Trigger    TriggerType // "error" (default), "always", "success", "skipped"
+    Timeout    time.Duration
+    RetryCount int
+    RetryDelay time.Duration
+    // Link, LinkText, Device, CustomVars, Dedup
 }
 ```
 
 **Features**:
-- Posts messages to Slack channels via webhooks
-- Color-coded messages (green=success, red=failure)
-- Includes job name, status, duration, output
-- Optional error-only mode
-- Custom username and avatar
+- Service-specific messages through presets
+- Several named webhooks per job
+- Trigger by outcome of the run
+- Retries after a failed delivery
 
 **Usage**:
 ```ini
@@ -93,25 +100,13 @@ type SlackConfig struct {
 schedule = 0 9 * * *
 image = myapp/reporter:latest
 command = generate-report
-slack-webhook = https://hooks.slack.com/services/YOUR/WEBHOOK/URL
-slack-only-on-error = false
-```
+webhooks = slack
 
-**Slack Message Format**:
-```json
-{
-  "username": "Ofelia",
-  "icon_url": "https://raw.githubusercontent.com/lufox-digital/ofelia/master/static/avatar.png",
-  "attachments": [{
-    "color": "good",
-    "title": "Job: backup-db",
-    "text": "Execution completed successfully",
-    "fields": [
-      {"title": "Duration", "value": "45.2s"},
-      {"title": "Exit Code", "value": "0"}
-    ]
-  }]
-}
+[webhook "slack"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = always
 ```
 
 ### 3. Save
@@ -249,10 +244,10 @@ graph TD
     B -->|Allow| D[Execute Job]
     D --> E[Execution Complete]
     E --> F[Mail Middleware]
-    E --> G[Slack Middleware]
+    E --> G[Webhook Middleware]
     E --> H[Save Middleware]
     F --> I[Send Email]
-    G --> J[Post to Slack]
+    G --> J[Send Webhooks]
     H --> K[Save Logs to Disk]
 ```
 
@@ -282,9 +277,9 @@ smtp-port = 587
 smtp-user = ofelia@example.com
 smtp-password = ${SMTP_PASSWORD}
 
-# Slack for all executions
-slack-webhook = ${SLACK_WEBHOOK}
-slack-only-on-error = false
+# Slack for all executions, through a [webhook "slack"] section with
+# trigger = always
+webhooks = slack
 ```
 
 ### Docker Labels Configuration
@@ -391,15 +386,15 @@ All file paths are sanitized to prevent:
 - TLS/SSL supported for transport security
 - Email addresses validated before sending
 
-### Slack Security
-- Webhook URLs never logged
-- Input sanitized before JSON encoding
-- Timeout protection (5s max)
+### Webhook Security
+- Secrets never appear in `/api/config`; a preset URL is shown without its user info and query
+- Input escaped before JSON encoding
+- Host allow-list (`webhook-allowed-hosts`) and a timeout per request
 
 ## Performance Considerations
 
 - **Mail**: ~100-500ms (SMTP connection overhead)
-- **Slack**: ~50-200ms (HTTP POST with timeout)
+- **Webhook**: ~50-200ms (HTTP POST with timeout), more with retries
 - **Save**: ~10-50ms (disk I/O, depends on output size)
 - **Overlap**: <1ms (in-memory check)
 - **Sanitize**: <1ms (regex + string operations)
@@ -458,16 +453,8 @@ Error: "535 Authentication failed"
 Solution: Verify SMTP credentials and enable "Less secure apps" for Gmail
 ```
 
-### Slack Issues
-```
-Error: "Slack webhook URL is invalid"
-Solution: Ensure webhook URL includes scheme (https://) and valid host
-```
-
-```
-Error: "Post request timeout"
-Solution: Check network connectivity and increase timeout if needed
-```
+### Webhook Issues
+See [Webhook troubleshooting](../webhooks.md#troubleshooting).
 
 ### Save Issues
 ```

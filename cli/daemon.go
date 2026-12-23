@@ -34,24 +34,22 @@ const (
 
 // DaemonCommand daemon process
 type DaemonCommand struct {
-	ConfigFile           string         `long:"config" env:"OFELIA_CONFIG" description:"Config file path"`
-	DockerFilters        []string       `short:"f" long:"docker-filter" env:"OFELIA_DOCKER_FILTER" description:"Docker container filter"`
-	DockerPollInterval   *time.Duration `long:"docker-poll-interval" env:"OFELIA_POLL_INTERVAL" description:"Docker label poll interval"`
-	DockerUseEvents      *bool          `long:"docker-events" env:"OFELIA_DOCKER_EVENTS" description:"Use Docker events for changes"`
-	DockerNoPoll         *bool          `long:"docker-no-poll" env:"OFELIA_DOCKER_NO_POLL" description:"Disable Docker label polling"`
-	DockerIncludeStopped *bool          `long:"docker-include-stopped" env:"OFELIA_DOCKER_INCLUDE_STOPPED" description:"Include stopped containers when reading Docker labels"` //nolint:revive
-	LogLevel             string         `long:"log-level" env:"OFELIA_LOG_LEVEL" description:"Log level (trace,debug,info,warn,error)"`
-	EnablePprof          bool           `long:"enable-pprof" env:"OFELIA_ENABLE_PPROF" description:"Enable pprof server"`
-	PprofAddr            string         `long:"pprof-address" env:"OFELIA_PPROF_ADDRESS" description:"Pprof addr" default:"127.0.0.1:8080"`
-	EnableWeb            bool           `long:"enable-web" env:"OFELIA_ENABLE_WEB" description:"Enable web UI"`
-	WebAddr              string         `long:"web-address" env:"OFELIA_WEB_ADDRESS" description:"Web UI address" default:":8081"`
-	WebAuthEnabled       bool           `long:"web-auth-enabled" env:"OFELIA_WEB_AUTH_ENABLED" description:"Enable web UI auth"`
-	WebUsername          string         `long:"web-username" env:"OFELIA_WEB_USERNAME" description:"Web UI auth username"`
-	WebPasswordHash      string         `long:"web-password-hash" env:"OFELIA_WEB_PASSWORD_HASH" description:"Bcrypt hash" default-mask:"-"`
-	WebSecretKey         string         `long:"web-secret-key" env:"OFELIA_WEB_SECRET_KEY" description:"JWT signing key" default-mask:"-"`
-	WebTokenExpiry       int            `long:"web-token-expiry" env:"OFELIA_WEB_TOKEN_EXPIRY" description:"Token expiry hours" default:"24"`                             //nolint:revive
-	WebMaxLoginAttempts  int            `long:"web-max-login-attempts" env:"OFELIA_WEB_MAX_LOGIN_ATTEMPTS" description:"Lockout" default:"5"`                             //nolint:revive
-	WebTrustedProxies    []string       `long:"web-trusted-proxies" env:"OFELIA_WEB_TRUSTED_PROXIES" env-delim:"," description:"Trusted proxy CIDRs for X-Forwarded-For"` //nolint:revive
+	ConfigFile           string   `long:"config" env:"OFELIA_CONFIG" description:"Config file path"`
+	DockerFilters        []string `short:"f" long:"docker-filter" env:"OFELIA_DOCKER_FILTER" description:"Docker container filter"`
+	DockerUseEvents      *bool    `long:"docker-events" env:"OFELIA_DOCKER_EVENTS" description:"Use Docker events for changes"`
+	DockerIncludeStopped *bool    `long:"docker-include-stopped" env:"OFELIA_DOCKER_INCLUDE_STOPPED" description:"Include stopped containers when reading Docker labels"` //nolint:revive
+	LogLevel             string   `long:"log-level" env:"OFELIA_LOG_LEVEL" description:"Log level (trace,debug,info,warn,error)"`
+	EnablePprof          bool     `long:"enable-pprof" env:"OFELIA_ENABLE_PPROF" description:"Enable pprof server"`
+	PprofAddr            string   `long:"pprof-address" env:"OFELIA_PPROF_ADDRESS" description:"Pprof addr" default:"127.0.0.1:8080"`
+	EnableWeb            bool     `long:"enable-web" env:"OFELIA_ENABLE_WEB" description:"Enable web UI"`
+	WebAddr              string   `long:"web-address" env:"OFELIA_WEB_ADDRESS" description:"Web UI address" default:":8081"`
+	WebAuthEnabled       bool     `long:"web-auth-enabled" env:"OFELIA_WEB_AUTH_ENABLED" description:"Enable web UI auth"`
+	WebUsername          string   `long:"web-username" env:"OFELIA_WEB_USERNAME" description:"Web UI auth username"`
+	WebPasswordHash      string   `long:"web-password-hash" env:"OFELIA_WEB_PASSWORD_HASH" description:"Bcrypt hash" default-mask:"-"`
+	WebSecretKey         string   `long:"web-secret-key" env:"OFELIA_WEB_SECRET_KEY" description:"JWT signing key" default-mask:"-"`
+	WebTokenExpiry       int      `long:"web-token-expiry" env:"OFELIA_WEB_TOKEN_EXPIRY" description:"Token expiry hours" default:"24"`                             //nolint:revive
+	WebMaxLoginAttempts  int      `long:"web-max-login-attempts" env:"OFELIA_WEB_MAX_LOGIN_ATTEMPTS" description:"Lockout" default:"5"`                             //nolint:revive
+	WebTrustedProxies    []string `long:"web-trusted-proxies" env:"OFELIA_WEB_TRUSTED_PROXIES" env-delim:"," description:"Trusted proxy CIDRs for X-Forwarded-For"` //nolint:revive
 
 	// Docker startup-retry knobs (#523). Placed at the end of the field
 	// block so the long descriptions don't push the existing columns past
@@ -129,11 +127,15 @@ func (c *DaemonCommand) boot() (err error) {
 	// Initialize shutdown manager
 	c.shutdownManager = core.NewShutdownManager(c.Logger, 30*time.Second)
 
+	logRemovedOptions(c.Logger, removedEnvironment())
+
 	// Always try to read the config file, as there are options such as globals or some tasks that can be specified there and not in docker
-	config, err := buildFromFile(c.ConfigFile, c.Logger, scheduleStateFor(c.StateFile))
+	loggedRemoved := removedOptionLog{}
+	config, err := buildFromFileLogging(c.ConfigFile, c.Logger, scheduleStateFor(c.StateFile), loggedRemoved)
 	if err != nil {
 		c.Logger.Warn(fmt.Sprintf("Could not load config file %q: %v", c.ConfigFile, err))
 		config = fallbackConfig(c.Logger, c.ConfigFile, scheduleStateFor(c.StateFile))
+		config.loggedINI = loggedRemoved
 		c.configUnreadable = configMayExist(c.ConfigFile)
 	}
 	config.levelVar = c.LevelVar
@@ -483,14 +485,8 @@ func (c *DaemonCommand) applyOptions(config *Config) {
 	if len(c.DockerFilters) > 0 {
 		config.Docker.Filters = c.DockerFilters
 	}
-	if c.DockerPollInterval != nil {
-		config.Docker.PollInterval = *c.DockerPollInterval
-	}
 	if c.DockerUseEvents != nil {
 		config.Docker.UseEvents = *c.DockerUseEvents
-	}
-	if c.DockerNoPoll != nil {
-		config.Docker.DisablePolling = *c.DockerNoPoll
 	}
 	if c.DockerIncludeStopped != nil {
 		config.Docker.IncludeStopped = *c.DockerIncludeStopped

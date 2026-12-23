@@ -153,9 +153,6 @@ linters:
           - nolintlint
         path: core/common\.go
         text: nolint:exhaustive
-      - linters:
-          - tagliatelle
-        path: middlewares/slack\.go
       # Docker SDK deprecated types - will update when SDK breaks
       - linters:
           - staticcheck

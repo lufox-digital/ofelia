@@ -275,6 +275,11 @@ the next failure is reported again by mail and by each webhook whose `trigger` i
 failures. A skipped run does not end the cooldown. A failure that no retry could deliver
 does not start one.
 
+Known limits: if a failed run is still sending its notifications while another run of the
+same job succeeds, the next identical failure can be suppressed until the cooldown ends. A
+job that is created or updated through the web API and starts at the moment of a reload can
+use the previous webhooks for that one run.
+
 ### Global Settings
 
 ```ini
@@ -802,24 +807,46 @@ webhook-allowed-hosts = *.slack.com, *.internal.example.com
 4. **Audit presets**: Review remote preset sources before enabling them
 5. **Use whitelist in cloud**: Set `webhook-allowed-hosts` to specific hosts for multi-tenant deployments
 
-## Migration from Slack Middleware
+## Migration from slack-webhook
 
-If you're using the deprecated `slack-webhook` option, migrate to the new webhook system:
+`slack-webhook` and `slack-only-on-error` were removed in v2.0.0. A configuration that
+still sets one keeps its jobs running, sends no Slack message for it, and logs an
+error that names the place. A running daemon applies the new webhook when it reloads
+the INI file.
 
-### Before (Deprecated)
+The URL has the form `https://hooks.slack.com/services/<id>/<secret>`. The `id` is
+the two parts `T.../B...` with the slash between them, the `secret` is the last part.
+
+### For every job
 
 ```ini
-[job-exec "my-job"]
-schedule = @hourly
-container = myapp
-command = /run-task.sh
-slack-webhook = https://hooks.slack.com/services/TXXXX/BXXXX/your-secret-here
-slack-only-on-error = true
+; before:
+;   [global]
+;   slack-webhook = https://hooks.slack.com/services/<id>/<secret>
+;   slack-only-on-error = true
+[global]
+webhook-webhooks = slack
+
+[webhook "slack"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = error
 ```
 
-### After (New System)
+Set `trigger = always` if `slack-only-on-error` was `false` or not set: a webhook
+without a `trigger` reports errors only.
+
+### For one job
+
+Name the webhook in the job and leave `webhook-webhooks` unset; a webhook named there
+is sent for every job:
 
 ```ini
+; before:
+;   [job-exec "my-job"]
+;   slack-webhook = https://hooks.slack.com/services/<id>/<secret>
+;   slack-only-on-error = true
 [webhook "slack"]
 preset = slack
 id = T00000000/B00000000000
@@ -833,7 +860,92 @@ command = /run-task.sh
 webhooks = slack
 ```
 
-The deprecated `slack-webhook` option keeps working and prints a deprecation warning naming its removal version. That version is `v2.0.0`: removal was scheduled for `v1.0.0` and the window was extended when `v1.0.0` was cut, so upgrading to `v1.0.0` does not force this migration.
+### A job with its own slack-only-on-error
+
+A webhook section has one `trigger`. If a job overrode the global
+`slack-only-on-error`, define one webhook per trigger, leave `webhook-webhooks` unset and
+name the webhook in each job. A second webhook in addition to a global one would send
+two messages for a failed run:
+
+```ini
+; before:
+;   [global]
+;   slack-webhook = https://hooks.slack.com/services/<id>/<secret>
+;   slack-only-on-error = true
+;   [job-exec "report"]
+;   slack-only-on-error = false
+[webhook "slack-errors"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = error
+
+[webhook "slack-always"]
+preset = slack
+id = T00000000/B00000000000
+secret = XXXXXXXXXXXXXXXXXXXXXXXX
+trigger = always
+
+[job-exec "backup"]
+schedule = @daily
+container = postgres
+command = /backup.sh
+webhooks = slack-errors
+
+[job-exec "report"]
+schedule = @daily
+container = myapp
+command = /report.sh
+webhooks = slack-always
+```
+
+Jobs created through the web API send only the webhooks of `webhook-webhooks`, so
+without it they send none.
+
+### With container labels
+
+The webhook is defined on the service container, also for a job of another
+container; the job names it:
+
+```yaml
+services:
+  ofelia:
+    labels:
+      ofelia.enabled: "true"
+      ofelia.service: "true"
+      ofelia.webhook.slack.preset: slack
+      ofelia.webhook.slack.id: "T00000000/B00000000000"
+      ofelia.webhook.slack.secret: "XXXXXXXXXXXXXXXXXXXXXXXX"
+      ofelia.webhook.slack.trigger: error
+      # before: ofelia.slack-webhook
+      ofelia.webhook-webhooks: slack
+  worker:
+    labels:
+      ofelia.enabled: "true"
+      # before: ofelia.job-exec.backup.slack-webhook
+      ofelia.job-exec.backup.webhooks: slack
+```
+
+### Slack-compatible receivers
+
+For another host, such as a Mattermost server, set `url` to the full address. The
+`slack` preset still requires `id` and `secret`; with a `url` their values are not used:
+
+```ini
+[webhook "mattermost"]
+preset = slack
+url = https://chat.example.com/hooks/xxxxxxxx
+id = unused
+secret = unused
+trigger = always
+```
+
+### Differences from slack-webhook
+
+- A job's `webhooks` are sent in addition to `webhook-webhooks`. A job's
+  `slack-webhook` replaced the global one.
+- The message is sent as JSON with Slack blocks, not as a form field, and a failed
+  delivery is retried.
 
 ## Troubleshooting
 

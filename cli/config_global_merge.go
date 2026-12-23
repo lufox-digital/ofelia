@@ -23,7 +23,7 @@ import (
 //     indistinguishable from unset). Tracking explicit-set state per field
 //     would require parser-level changes disproportionate to the gain.
 //
-//   - *bool (SlackOnlyOnError, MailOnlyOnError, SaveOnlyOnError,
+//   - *bool (MailOnlyOnError, SaveOnlyOnError,
 //     RestoreHistory): "INI is nil → take label". Pointer-typed by design so
 //     unset can be distinguished from explicit false.
 //
@@ -43,8 +43,8 @@ import (
 //
 // INDIRECT-INHERITANCE LIMITATION (documented for reviewers)
 //
-// mergeNotificationDefaults (cli/config.go) copies c.Global.SlackConfig /
-// MailConfig / SaveConfig into per-job middleware configs at job-prep time.
+// mergeNotificationDefaults (cli/config.go) copies c.Global.MailConfig /
+// SaveConfig into per-job middleware configs at job-prep time.
 // Once copied, the job's field is non-zero and will not re-inherit on a
 // subsequent global label change. applyAllowListedGlobals therefore makes
 // the new global values visible to (a) NEW jobs created in the same
@@ -54,27 +54,6 @@ import (
 // behavior of the INI live-reload path (cli/config.go::iniConfigUpdate
 // "globalChanged" branch) — closing the per-job inheritance gap is out of
 // scope for #652 and tracked separately.
-
-// mergeSlackGlobals copies operator-tunable Slack globals from src (a
-// label-parsed scratch Global) into dst (the live c.Global.SlackConfig).
-// Returns true when any field was overwritten so callers can flip their
-// `changed` flag. See file header for the precedence policy.
-func mergeSlackGlobals(dst, src *middlewares.SlackConfig) bool {
-	changed := false
-	if dst.SlackWebhook == "" && src.SlackWebhook != "" {
-		dst.SlackWebhook = src.SlackWebhook
-		changed = true
-	}
-	// *bool: INI nil ⇒ take label. Copy via a fresh allocation so the live
-	// config does not share storage with the scratch (which is GC'd after
-	// the reconcile completes).
-	if dst.SlackOnlyOnError == nil && src.SlackOnlyOnError != nil {
-		v := *src.SlackOnlyOnError
-		dst.SlackOnlyOnError = &v
-		changed = true
-	}
-	return changed
-}
 
 // mergeMailGlobals copies operator-tunable Mail globals from src into dst.
 // Returns true when any field was overwritten. Split into per-section
@@ -207,7 +186,7 @@ func mergeSaveGlobals(dst, src *middlewares.SaveConfig) bool {
 //
 // Config.Global is an anonymous struct, so we pass pointers to *Config and
 // reach through .Global. Reviewers please note: the helper does NOT touch
-// Slack/Mail/Save sub-structs — those have their own per-subsystem helpers
+// Mail/Save sub-structs — those have their own per-subsystem helpers
 // above. Splitting along subsystem boundaries keeps each helper testable in
 // isolation and matches the mergeWebhookGlobals shape.
 func mergeSchedulingGlobals(dst, src *Config) bool {
@@ -250,11 +229,7 @@ func (c *Config) applyAllowListedGlobals(parsed *Config) bool {
 	if parsed == nil {
 		return false
 	}
-	changed := mergeSlackGlobals(&c.Global.SlackConfig, &parsed.Global.SlackConfig)
-
-	if mergeMailGlobals(&c.Global.MailConfig, &parsed.Global.MailConfig) {
-		changed = true
-	}
+	changed := mergeMailGlobals(&c.Global.MailConfig, &parsed.Global.MailConfig)
 	if mergeSaveGlobals(&c.Global.SaveConfig, &parsed.Global.SaveConfig) {
 		changed = true
 	}
@@ -299,7 +274,7 @@ func (c *Config) mergeLabelGlobals(globals map[string]any) {
 // applyAllowListedGlobals ran; the helper compares against the current
 // c.Global to decide which knob actually changed and only re-runs that one.
 // This avoids re-initializing the deduplicator (which allocates a fresh map)
-// when only Slack/Mail/Save fields changed.
+// when only Mail/Save fields changed.
 func (c *Config) refreshRuntimeKnobsAfterGlobalMerge(prevLogLevel string, prevCooldown time.Duration) {
 	// Jobs read [global] max-runtime from the scheduler at run time, so a
 	// label-supplied value takes effect without re-registering them.

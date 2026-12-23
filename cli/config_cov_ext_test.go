@@ -605,7 +605,6 @@ func TestInitNotificationDedup_Enabled(t *testing.T) {
 	cfg.initNotificationDedup()
 
 	assert.NotNil(t, cfg.notificationDedup)
-	assert.NotNil(t, cfg.Global.SlackConfig.Dedup)
 	assert.NotNil(t, cfg.Global.MailConfig.Dedup)
 }
 

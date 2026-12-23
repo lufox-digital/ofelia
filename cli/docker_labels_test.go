@@ -530,7 +530,6 @@ func TestGlobalLabelAllowListPermitsSafeKeys(t *testing.T) {
 				"ofelia.enabled":               "true",
 				"ofelia.service":               "true",
 				"ofelia.log-level":             "debug",
-				"ofelia.slack-webhook":         "https://hooks.slack.com/test",
 				"ofelia.smtp-host":             "mail.example.com",
 				"ofelia.notification-cooldown": "5m",
 			},
@@ -540,7 +539,6 @@ func TestGlobalLabelAllowListPermitsSafeKeys(t *testing.T) {
 	_, _, _, _, _, globals, _ := c.splitContainersLabelsIntoJobMapsByType(containers)
 
 	assert.Equal(t, "debug", globals["log-level"])
-	assert.Equal(t, "https://hooks.slack.com/test", globals["slack-webhook"])
 	assert.Equal(t, "mail.example.com", globals["smtp-host"])
 	assert.Equal(t, "5m", globals["notification-cooldown"])
 }

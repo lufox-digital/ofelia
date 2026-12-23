@@ -426,16 +426,14 @@ func TestForcedShutdownOnTimeout(t *testing.T) {
 func TestConfigurationOptionApplication(t *testing.T) {
 	_, logger := newMemoryLogger(slog.LevelInfo)
 
-	pollInterval := 30 * time.Second
 	cmd := &DaemonCommand{
-		Logger:             logger,
-		DockerFilters:      []string{"label=test"},
-		DockerPollInterval: &pollInterval,
-		EnableWeb:          true,
-		WebAddr:            ":9999",
-		EnablePprof:        true,
-		PprofAddr:          "127.0.0.1:9998",
-		LogLevel:           "DEBUG",
+		Logger:        logger,
+		DockerFilters: []string{"label=test"},
+		EnableWeb:     true,
+		WebAddr:       ":9999",
+		EnablePprof:   true,
+		PprofAddr:     "127.0.0.1:9998",
+		LogLevel:      "DEBUG",
 	}
 
 	originalNewDockerHandler := newDockerHandler
@@ -459,7 +457,6 @@ func TestConfigurationOptionApplication(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"label=test"}, cmd.config.Docker.Filters)
-	assert.Equal(t, pollInterval, cmd.config.Docker.PollInterval)
 	assert.True(t, cmd.EnableWeb)
 	assert.Equal(t, ":9999", cmd.WebAddr)
 	assert.True(t, cmd.EnablePprof)

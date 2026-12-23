@@ -288,9 +288,9 @@ func TestCheckConfiguration_ValidConfig(t *testing.T) {
 	assert.Equal(t, statusPass, syntaxCheck.Status)
 }
 
-// TestCheckConfiguration_DeprecatedOptions targets line 155 (len(deprecations) > 0)
-// and line 165 (the else branch for no deprecations).
-func TestCheckConfiguration_NoDeprecations(t *testing.T) {
+// TestCheckConfiguration_NoRemovedOptions pins the pass check of a config
+// without removed options.
+func TestCheckConfiguration_NoRemovedOptions(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config.ini")
 	err := os.WriteFile(configPath, []byte("[global]\n[job-local \"test\"]\nschedule = @daily\ncommand = echo test\n"), 0o644)
@@ -303,16 +303,16 @@ func TestCheckConfiguration_NoDeprecations(t *testing.T) {
 	report := &DoctorReport{Healthy: true, Checks: []CheckResult{}}
 	cmd.checkConfiguration(report)
 
-	// Must have the "Deprecated Options" pass check
-	foundDepCheck := false
+	foundCheck := false
 	for _, check := range report.Checks {
-		if check.Name == "Deprecated Options" {
+		if check.Name == "Removed Options" {
 			assert.Equal(t, statusPass, check.Status)
-			assert.Contains(t, check.Message, "No deprecated options")
-			foundDepCheck = true
+			assert.Contains(t, check.Message, "No removed options in the config file or environment")
+			foundCheck = true
 		}
 	}
-	assert.True(t, foundDepCheck, "must have 'Deprecated Options' pass check")
+	assert.True(t, foundCheck, "must have 'Removed Options' pass check")
+	assert.True(t, report.Healthy)
 }
 
 // =============================================================================

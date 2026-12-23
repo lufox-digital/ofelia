@@ -4,14 +4,13 @@
 
 ## Overview
 - Notification and processing middleware for job execution
-- Main components: `mail.go` (email), `slack.go` (Slack), `save.go` (file output)
+- Main components: `mail.go` (email), `webhook.go` (webhooks, Slack among them), `save.go` (file output)
 - Additional: `overlap.go` (job overlap prevention), `sanitize.go` (output cleaning)
 - Middleware chain processing for job lifecycle events
 
 ## Setup & environment
 - Install: `go mod download`
 - Test middlewares: `go test ./middlewares/...`
-- Environment: email/Slack credentials needed for integration tests
 - SMTP configuration required for mail middleware
 
 ## Build & tests (prefer file-scoped)
@@ -34,7 +33,7 @@
 - Template injection: sanitize all user input in templates
 - Network requests: use timeouts, validate SSL certificates
 - Email security: validate recipient addresses, prevent header injection
-- Slack integration: validate webhook URLs, use appropriate scopes
+- Webhooks: validate webhook URLs, keep SSRF-sensitive settings INI-only
 - File operations: validate file paths, proper permissions
 
 ## PR/commit checklist
@@ -53,7 +52,7 @@
 - Bad: Template injection vulnerabilities
 
 ## When stuck
-- Review notification patterns in `mail.go` and `slack.go`
+- Review notification patterns in `mail.go` and `webhook.go`
 - Check job overlap prevention logic in `overlap.go`
 - Look at output sanitization in `sanitize.go`
 - Reference common middleware utilities in `common.go`

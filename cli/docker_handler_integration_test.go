@@ -44,7 +44,7 @@ func TestPollingDisabled(t *testing.T) {
 		},
 	}
 
-	cfg := &DockerConfig{Filters: []string{}, PollInterval: time.Millisecond * 50, UseEvents: false, DisablePolling: true}
+	cfg := &DockerConfig{Filters: []string{}, UseEvents: false}
 	_, err := NewDockerHandler(context.Background(), notifier, test.NewTestLogger(), cfg, mockProvider)
 	require.NoError(t, err)
 

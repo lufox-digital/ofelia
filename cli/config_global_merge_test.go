@@ -14,58 +14,6 @@ import (
 	"github.com/netresearch/ofelia/test"
 )
 
-// TestMergeSlackGlobals_LabelFillsEmpty asserts that label-decoded Slack values
-// reach c.Global.SlackConfig when the INI side is empty/zero.
-//
-// Sibling fix to #650 — see #652. The webhook-only fix did not cover Slack
-// globals; mergeJobsFromDockerContainers / dockerContainersUpdate built a
-// scratch Config, decoded labels into scratch.Global.SlackConfig, then dropped
-// the scratch on the floor. This test pins the new mergeSlackGlobals contract.
-func TestMergeSlackGlobals_LabelFillsEmpty(t *testing.T) {
-	t.Parallel()
-
-	dst := middlewares.SlackConfig{}
-	srcOnly := true
-	src := middlewares.SlackConfig{
-		SlackWebhook:     "https://hooks.slack.example/svc/T/B/X",
-		SlackOnlyOnError: &srcOnly,
-	}
-
-	changed := mergeSlackGlobals(&dst, &src)
-
-	assert.True(t, changed, "label-only Slack values must report changed=true")
-	assert.Equal(t, "https://hooks.slack.example/svc/T/B/X", dst.SlackWebhook,
-		"empty INI SlackWebhook must inherit from label (#652)")
-	require.NotNil(t, dst.SlackOnlyOnError, "empty INI SlackOnlyOnError must inherit pointer from label")
-	assert.True(t, *dst.SlackOnlyOnError, "inherited SlackOnlyOnError must preserve label value")
-}
-
-// TestMergeSlackGlobals_INIWins asserts that an operator-set INI Slack value
-// is NOT clobbered by a container label. Mirrors the
-// mergeWebhookGlobals AllowedHosts="*" precedence policy.
-func TestMergeSlackGlobals_INIWins(t *testing.T) {
-	t.Parallel()
-
-	iniOnly := false
-	dst := middlewares.SlackConfig{
-		SlackWebhook:     "https://ini.example/hook",
-		SlackOnlyOnError: &iniOnly,
-	}
-	srcOnly := true
-	src := middlewares.SlackConfig{
-		SlackWebhook:     "https://label.example/hook",
-		SlackOnlyOnError: &srcOnly,
-	}
-
-	changed := mergeSlackGlobals(&dst, &src)
-
-	assert.False(t, changed, "label values must not flip changed when INI already set everything")
-	assert.Equal(t, "https://ini.example/hook", dst.SlackWebhook,
-		"INI-set SlackWebhook must take precedence over label (#652)")
-	require.NotNil(t, dst.SlackOnlyOnError)
-	assert.False(t, *dst.SlackOnlyOnError, "INI-set SlackOnlyOnError must take precedence over label")
-}
-
 // TestMergeMailGlobals_LabelFillsEmpty pins the SMTP fields, recipient fields,
 // and the MailOnlyOnError pointer. Plain bool SMTPTLSSkipVerify uses the
 // "label can enable, not disable" policy mirrored from mergeMailDefaults.
@@ -298,26 +246,6 @@ func TestMergeSchedulingGlobals_INIWins(t *testing.T) {
 		"label cannot DISABLE EnableStrictValidation once INI enabled it")
 }
 
-// TestSyncOnLabelMutation_Slack covers the runtime label-reconcile path for
-// Slack globals. Mirrors TestSyncWebhookConfigs_PresetCacheTTLOnLabelMutation.
-// Asserts that mutating an ofelia.slack-webhook label on a service container
-// propagates into c.Global.SlackConfig at next dockerContainersUpdate.
-func TestSyncOnLabelMutation_Slack(t *testing.T) {
-	t.Parallel()
-
-	c := NewConfig(test.NewTestLogger())
-	require.Empty(t, c.Global.SlackWebhook, "baseline: empty INI Slack")
-
-	parsed := newScratchConfig(c)
-	parsed.Global.SlackWebhook = "https://hooks.slack.example/svc/T/B/X"
-
-	changed := c.applyAllowListedGlobals(parsed)
-
-	assert.True(t, changed, "applyAllowListedGlobals must report changed=true on Slack mutation")
-	assert.Equal(t, "https://hooks.slack.example/svc/T/B/X", c.Global.SlackWebhook,
-		"runtime label reconcile must forward Slack globals (#652)")
-}
-
 // TestSyncOnLabelMutation_Mail covers the runtime label-reconcile path for
 // Mail globals — the headline regression from #652. Setting
 // ofelia.smtp-host=mail.example.com on a service container must update
@@ -421,7 +349,7 @@ func TestRefreshRuntimeKnobs_BootCooldown(t *testing.T) {
 }
 
 // TestRefreshRuntimeKnobs_NoOp_WhenUnchanged pins that the helper does NOT
-// allocate a fresh deduplicator on every reconcile when only Slack/Mail/Save
+// allocate a fresh deduplicator on every reconcile when only Mail/Save
 // fields changed. A spurious re-init would lose in-flight dedup state.
 func TestRefreshRuntimeKnobs_NoOp_WhenUnchanged(t *testing.T) {
 	// NOT parallel — see TestRefreshRuntimeKnobs_BootCooldown.
@@ -447,7 +375,6 @@ func TestApplyAllowListedGlobals_NoOp_WhenAllINISet(t *testing.T) {
 	t.Parallel()
 
 	c := NewConfig(test.NewTestLogger())
-	c.Global.SlackWebhook = "https://ini.slack.example/hook"
 	c.Global.SMTPHost = "ini.smtp.example.com"
 	c.Global.SaveFolder = "/ini/save"
 	c.Global.LogLevel = "warn"
@@ -462,7 +389,6 @@ func TestApplyAllowListedGlobals_NoOp_WhenAllINISet(t *testing.T) {
 	// to `false` so this test ALSO exercises the "label cannot DISABLE"
 	// asymmetry on the integration path (not just the unit-level test in
 	// TestMergeSchedulingGlobals_INIWins).
-	parsed.Global.SlackWebhook = "https://label.slack.example/hook"
 	parsed.Global.SMTPHost = "label.smtp.example.com"
 	parsed.Global.SaveFolder = "/label/save"
 	parsed.Global.LogLevel = "debug"
@@ -473,7 +399,6 @@ func TestApplyAllowListedGlobals_NoOp_WhenAllINISet(t *testing.T) {
 	changed := c.applyAllowListedGlobals(parsed)
 
 	assert.False(t, changed, "all allow-listed fields INI-set; reconcile must be a no-op")
-	assert.Equal(t, "https://ini.slack.example/hook", c.Global.SlackWebhook)
 	assert.Equal(t, "ini.smtp.example.com", c.Global.SMTPHost)
 	assert.Equal(t, "/ini/save", c.Global.SaveFolder)
 	assert.Equal(t, "warn", c.Global.LogLevel)

@@ -166,6 +166,10 @@ func (c *DoctorCommand) Execute(_ []string) error {
 
 // checkConfiguration validates configuration file
 func (c *DoctorCommand) checkConfiguration(report *DoctorReport) {
+	// Before the file: a daemon configured by labels and environment has none.
+	environment := removedEnvironment()
+	reportRemovedOptions(report, environment)
+
 	// Check file exists and is readable
 	if _, err := os.Stat(c.ConfigFile); err != nil {
 		if os.IsNotExist(err) {
@@ -241,28 +245,29 @@ func (c *DoctorCommand) checkConfiguration(report *DoctorReport) {
 		Message:  fmt.Sprintf("%d job(s) configured", jobCount),
 	})
 
-	// Check for deprecated configuration options
-	deprecations := GetDeprecationRegistry().ForDoctor(conf)
-	if len(deprecations) > 0 {
-		for _, dep := range deprecations {
-			report.Checks = append(report.Checks, CheckResult{
-				Category: categoryConfiguration,
-				Name:     "Deprecated Option",
-				Status:   statusFail,
-				Message:  fmt.Sprintf("'%s' is deprecated and will be removed in %s", dep.Option, dep.RemovalVersion),
-				Hints: []string{
-					fmt.Sprintf("Use %s instead", dep.Replacement),
-					dep.Message,
-				},
-			})
-		}
-		// Deprecations don't make the report unhealthy, just warn
-	} else {
+	reportRemovedOptions(report, conf.removedOptions)
+	if len(environment)+len(conf.removedOptions) == 0 {
 		report.Checks = append(report.Checks, CheckResult{
 			Category: categoryConfiguration,
-			Name:     "Deprecated Options",
+			Name:     "Removed Options",
 			Status:   statusPass,
-			Message:  "No deprecated options in use",
+			Message:  "No removed options in the config file or environment",
+		})
+	}
+}
+
+// reportRemovedOptions adds a failed check for every removed option that is
+// still set. The report is unhealthy then: what the option asked for does not
+// happen.
+func reportRemovedOptions(report *DoctorReport, uses []removedOptionUse) {
+	for _, u := range uses {
+		report.Healthy = false
+		report.Checks = append(report.Checks, CheckResult{
+			Category: categoryConfiguration,
+			Name:     "Removed Option",
+			Status:   statusFail,
+			Message:  fmt.Sprintf("'%s' (%s) was removed in %s and is ignored", u.option.name, u.where, u.option.removedIn),
+			Hints:    []string{u.option.migration, "Migration guide: " + u.option.guide()},
 		})
 	}
 }

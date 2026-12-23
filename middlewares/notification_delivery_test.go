@@ -80,9 +80,6 @@ func TestShouldNotify_SuccessEndsCooldownOnEveryChannel(t *testing.T) {
 		"mail": func(d *NotificationDedup) core.Middleware {
 			return &Mail{MailConfig: MailConfig{MailOnlyOnError: &onlyErrors, Dedup: d}}
 		},
-		"slack": func(d *NotificationDedup) core.Middleware {
-			return &Slack{SlackConfig: SlackConfig{SlackOnlyOnError: &onlyErrors, Dedup: d}}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

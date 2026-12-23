@@ -450,7 +450,7 @@ func TestValidator2IsOptionalField(t *testing.T) {
 
 	optionalFields := []string{
 		"smtp-user", "smtp-password", "email-to", "email-from",
-		"slack-webhook", "save-folder", "save-mode", "save-folder-mode",
+		"save-folder", "save-mode", "save-folder-mode",
 		"container", "service", "image", "user", "network",
 		"environment", "secrets", "volumes", "working_dir",
 		"log-level",

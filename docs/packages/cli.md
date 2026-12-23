@@ -28,8 +28,6 @@ System-wide settings and defaults.
 
 ```go
 type GlobalConfig struct {
-    SlackURL     string
-    SlackChannel string
     EmailFrom    string
     EmailTo      string
     SMTPHost     string
@@ -71,7 +69,7 @@ func BuildFromFile(path string) (*Config, error) {
 **INI Format:**
 ```ini
 [global]
-slack-webhook = https://hooks.slack.com/...
+save-folder = /var/log/ofelia
 
 [docker]
 events = true

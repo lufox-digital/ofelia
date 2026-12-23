@@ -12,7 +12,7 @@
 //	ofelia daemon --config=/etc/ofelia.conf
 //
 // Job results can be captured and forwarded by middlewares (log files, e-mail,
-// Slack, generic webhooks), and the daemon optionally serves a web UI and REST
+// webhooks for Slack and others), and the daemon optionally serves a web UI and REST
 // API for inspecting and managing jobs.
 //
 // See https://github.com/lufox-digital/ofelia for configuration reference and

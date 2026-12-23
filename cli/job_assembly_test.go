@@ -152,13 +152,12 @@ func TestAssembleJob(t *testing.T) {
 			cfg := assemblyConfig(t)
 			j := k.new()
 			cfg.assembleJob("job1", j)
-			slack, mail, save := j.notificationConfigs()
+			mail, save := j.notificationConfigs()
 			assert.Equal(t, "/var/log/ofelia", save.SaveFolder)
-			assert.Same(t, cfg.notificationDedup, slack.Dedup)
 			assert.Same(t, cfg.notificationDedup, mail.Dedup)
 
 			own := k.new()
-			_, _, ownSave := own.notificationConfigs()
+			_, ownSave := own.notificationConfigs()
 			ownSave.SaveFolder = "/srv/own"
 			cfg.assembleJob("job2", own)
 			assert.Equal(t, "/srv/own", ownSave.SaveFolder, "a job's own setting wins")
@@ -194,13 +193,12 @@ func TestAssembleJob_ComposeExecMaxRuntime(t *testing.T) {
 }
 
 // Without a cooldown there is no deduplicator, and assembly leaves the
-// job's Dedup fields empty.
+// job's Dedup field empty.
 func TestAssembleJob_NoDedupWithoutCooldown(t *testing.T) {
 	t.Parallel()
 	cfg := NewConfig(test.NewTestLogger())
 	cfg.dockerHandler = &DockerHandler{}
 	j := &ExecJobConfig{}
 	cfg.assembleJob("job1", j)
-	assert.Nil(t, j.SlackConfig.Dedup)
 	assert.Nil(t, j.MailConfig.Dedup)
 }

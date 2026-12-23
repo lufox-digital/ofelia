@@ -557,8 +557,7 @@ func TestInjectDedup_NilDedup(t *testing.T) {
 	// notificationDedup is nil by default
 
 	// The method should be a no-op when dedup is nil
-	cfg.injectDedup(&cfg.Global.SlackConfig, &cfg.Global.MailConfig)
-	assert.Nil(t, cfg.Global.SlackConfig.Dedup)
+	cfg.injectDedup(&cfg.Global.MailConfig)
 	assert.Nil(t, cfg.Global.MailConfig.Dedup)
 }
 
@@ -896,7 +895,7 @@ func TestInitializeApp_WebhookConfigsEmptyWebhooks(t *testing.T) {
 // =============================================================================
 
 // TestInjectDedup_WithDedup targets the c.notificationDedup == nil guard negation.
-// When dedup is non-nil, it should be injected into both slack and mail configs.
+// When dedup is non-nil, it should be injected into the mail config.
 func TestInjectDedup_WithDedup(t *testing.T) {
 	t.Parallel()
 	cfg := NewConfig(test.NewTestLogger())
@@ -904,12 +903,9 @@ func TestInjectDedup_WithDedup(t *testing.T) {
 	cfg.initNotificationDedup()
 	require.NotNil(t, cfg.notificationDedup, "dedup should be initialized with positive cooldown")
 
-	slack := &middlewares.SlackConfig{}
 	mail := &middlewares.MailConfig{}
-	cfg.injectDedup(slack, mail)
-	assert.NotNil(t, slack.Dedup, "slack dedup should be set when notificationDedup is non-nil")
+	cfg.injectDedup(mail)
 	assert.NotNil(t, mail.Dedup, "mail dedup should be set when notificationDedup is non-nil")
-	assert.Equal(t, cfg.notificationDedup, slack.Dedup)
 	assert.Equal(t, cfg.notificationDedup, mail.Dedup)
 }
 

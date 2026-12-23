@@ -97,51 +97,6 @@ func TestApplyOptions_NilConfig(t *testing.T) {
 	cmd.applyOptions(nil)
 }
 
-// TestApplyOptions_DockerPollInterval targets the pointer nil check at line 255.
-func TestApplyOptions_DockerPollInterval(t *testing.T) {
-	t.Parallel()
-	logger := test.NewTestLogger()
-
-	t.Run("nil_poll_interval_preserves_config", func(t *testing.T) {
-		t.Parallel()
-		config := NewConfig(logger)
-		config.Docker.PollInterval = 30 * time.Second
-
-		cmd := &DaemonCommand{
-			DockerPollInterval:  nil,
-			Logger:              logger,
-			WebAddr:             ":8081",
-			PprofAddr:           "127.0.0.1:8080",
-			WebTokenExpiry:      24,
-			WebMaxLoginAttempts: 5,
-		}
-		cmd.applyOptions(config)
-
-		assert.Equal(t, 30*time.Second, config.Docker.PollInterval,
-			"Nil CLI poll interval should preserve config value")
-	})
-
-	t.Run("set_poll_interval_overrides_config", func(t *testing.T) {
-		t.Parallel()
-		config := NewConfig(logger)
-		config.Docker.PollInterval = 30 * time.Second
-		interval := 60 * time.Second
-
-		cmd := &DaemonCommand{
-			DockerPollInterval:  &interval,
-			Logger:              logger,
-			WebAddr:             ":8081",
-			PprofAddr:           "127.0.0.1:8080",
-			WebTokenExpiry:      24,
-			WebMaxLoginAttempts: 5,
-		}
-		cmd.applyOptions(config)
-
-		assert.Equal(t, 60*time.Second, config.Docker.PollInterval,
-			"Set CLI poll interval should override config value")
-	})
-}
-
 // TestApplyOptions_DockerUseEvents targets the pointer nil check at line 258.
 func TestApplyOptions_DockerUseEvents(t *testing.T) {
 	t.Parallel()
@@ -184,51 +139,6 @@ func TestApplyOptions_DockerUseEvents(t *testing.T) {
 
 		assert.False(t, config.Docker.UseEvents,
 			"Set CLI use-events should override config value")
-	})
-}
-
-// TestApplyOptions_DockerNoPoll targets the pointer nil check at line 261.
-func TestApplyOptions_DockerNoPoll(t *testing.T) {
-	t.Parallel()
-	logger := test.NewTestLogger()
-
-	t.Run("nil_no_poll_preserves_config", func(t *testing.T) {
-		t.Parallel()
-		config := NewConfig(logger)
-		config.Docker.DisablePolling = false
-
-		cmd := &DaemonCommand{
-			DockerNoPoll:        nil,
-			Logger:              logger,
-			WebAddr:             ":8081",
-			PprofAddr:           "127.0.0.1:8080",
-			WebTokenExpiry:      24,
-			WebMaxLoginAttempts: 5,
-		}
-		cmd.applyOptions(config)
-
-		assert.False(t, config.Docker.DisablePolling,
-			"Nil CLI no-poll should preserve config value")
-	})
-
-	t.Run("set_no_poll_overrides_config", func(t *testing.T) {
-		t.Parallel()
-		config := NewConfig(logger)
-		config.Docker.DisablePolling = false
-		noPoll := true
-
-		cmd := &DaemonCommand{
-			DockerNoPoll:        &noPoll,
-			Logger:              logger,
-			WebAddr:             ":8081",
-			PprofAddr:           "127.0.0.1:8080",
-			WebTokenExpiry:      24,
-			WebMaxLoginAttempts: 5,
-		}
-		cmd.applyOptions(config)
-
-		assert.True(t, config.Docker.DisablePolling,
-			"Set CLI no-poll should override config value")
 	})
 }
 

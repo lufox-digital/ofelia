@@ -645,7 +645,7 @@ func TestIsOptionalField_BothBranches(t *testing.T) {
 	// Optional fields should return true
 	optionalFields := []string{
 		"smtp-user", "smtp-password", "email-to", "email-from",
-		"slack-webhook", "save-folder",
+		"save-folder",
 		"container", "service", "image", "user", "network",
 		"environment", "secrets", "volumes", "working_dir",
 		"log-level",

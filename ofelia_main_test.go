@@ -116,6 +116,47 @@ func TestMain_UnknownCommand(t *testing.T) {
 	}
 }
 
+// TestMain_RemovedFlag covers a daemon flag an earlier release accepted: the
+// message names the version that removed it and the replacement, and is not
+// followed by the help listing. A flag nobody ever knew keeps the parser's
+// own message and the listing.
+//
+//nolint:paralleltest // replaces os.Stdout, which is process-global
+func TestMain_RemovedFlag(t *testing.T) {
+	const listing = "Available commands"
+	for _, tc := range []struct {
+		arg  string
+		want []string
+	}{
+		{"--docker-poll-interval=30s", []string{"--docker-poll-interval was removed in v2.0.0", "config-poll-interval", "polling-fallback"}},
+		{"--docker-no-poll", []string{"--docker-no-poll was removed in v2.0.0", "docker-poll-interval = 0", "polling-fallback = 0"}},
+	} {
+		out, code := runMain(t, "daemon", tc.arg)
+		if code != exitFailure {
+			t.Errorf("%s: exit code = %d, want %d", tc.arg, code, exitFailure)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output does not contain %q:\n%s", tc.arg, want, out)
+			}
+		}
+		if strings.Contains(out, listing) {
+			t.Errorf("%s: the help listing buries the message:\n%s", tc.arg, out)
+		}
+	}
+
+	out, code := runMain(t, "daemon", "--docker-poll-intervall=30s")
+	if code != exitFailure || !strings.Contains(out, "unknown flag") || !strings.Contains(out, "docker-poll-intervall") {
+		t.Errorf("unknown flag: code %d, output:\n%s", code, out)
+	}
+
+	// The parser names the one letter it does not know.
+	out, code = runMain(t, "daemon", "-xy")
+	if code != exitFailure || !strings.Contains(out, "unknown flag `x'") {
+		t.Errorf("unknown short flag: code %d, output:\n%s", code, out)
+	}
+}
+
 // TestMain_NoArguments covers the same error branch reached with no command at
 // all, which is what a bare `ofelia` invocation does.
 //

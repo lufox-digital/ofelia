@@ -110,7 +110,7 @@ func newWebhookWithClient(
 	// Load preset
 	preset, err := loader.Load(config.Preset)
 	if err != nil {
-		return nil, fmt.Errorf("webhook %q: load preset %q: %w", config.Name, config.Preset, err)
+		return nil, fmt.Errorf("webhook %q: load preset %q: %w", config.Name, RedactPreset(config.Preset), err)
 	}
 
 	// Validate required variables

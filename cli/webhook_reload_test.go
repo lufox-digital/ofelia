@@ -235,6 +235,15 @@ func TestWebhookReload_WhileAnAPIJobIsRegistered(t *testing.T) {
 	assert.Equal(t, map[string]int{"/p3": 1}, r.take(), "state file")
 }
 
+// A cooldown alone gives a job no notification middleware.
+func TestNotificationCooldown_AttachesNothingByItself(t *testing.T) {
+	cfg, _ := bootConfig(t, "[global]\nnotification-cooldown = 1h\n"+iniJob("ini", succeedingCommand))
+	addAPIJob(t, cfg, "api", succeedingCommand)
+	for _, name := range []string{"ini", "api"} {
+		assert.Empty(t, cfg.sh.GetAnyJob(name).Middlewares(), name)
+	}
+}
+
 // Globals from the labels of the service container survive an INI reload; a
 // global that is removed from the file does not.
 func TestWebhookReload_KeepsGlobalsFromLabels(t *testing.T) {

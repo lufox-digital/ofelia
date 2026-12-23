@@ -98,10 +98,9 @@ func (c *DockerHandler) GetDockerProvider() core.DockerProvider {
 	return c.dockerProvider
 }
 
-// resolveConfig validates configuration and returns resolved values.
-// Deprecation migrations are handled centrally by cli/deprecations.go during config loading.
+// resolveConfig returns the polling and event settings of cfg and warns about
+// a wasteful combination.
 func resolveConfig(cfg *DockerConfig, logger *slog.Logger) (configPoll, dockerPoll, fallback time.Duration, useEvents bool) {
-	// Read values (already migrated by ApplyDeprecationMigrations during config load)
 	configPoll = cfg.ConfigPollInterval
 	dockerPoll = cfg.DockerPollInterval
 	fallback = cfg.PollingFallback
@@ -137,7 +136,6 @@ func NewDockerHandler(
 	}
 	ctx, cancel := context.WithCancel(ctx)
 
-	// Resolve configuration with deprecation handling
 	configPoll, dockerPoll, fallback, useEvents := resolveConfig(cfg, logger)
 
 	c := &DockerHandler{

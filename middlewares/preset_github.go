@@ -40,7 +40,7 @@ func ParseGitHubShorthand(shorthand string) (string, error) {
 
 	matches := githubShorthandRegex.FindStringSubmatch(shorthand)
 	if matches == nil {
-		return "", fmt.Errorf("invalid GitHub shorthand format: %s (expected gh:org/repo/path[@version])", shorthand)
+		return "", fmt.Errorf("invalid GitHub shorthand format: %s (expected gh:org/repo/path[@version])", RedactPreset(shorthand))
 	}
 
 	gh := GitHubShorthand{

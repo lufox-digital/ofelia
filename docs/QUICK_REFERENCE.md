@@ -43,9 +43,7 @@ export OFELIA_LOG_LEVEL=DEBUG              # DEBUG, INFO, WARNING, ERROR
 
 # Docker
 export OFELIA_DOCKER_FILTER="label=env=prod"  # Filter containers
-export OFELIA_POLL_INTERVAL=30s            # Deprecated: legacy poll-interval (no default)
 export OFELIA_DOCKER_EVENTS=true           # Use events
-export OFELIA_DOCKER_NO_POLL=true          # Disable polling
 
 # Web UI
 export OFELIA_ENABLE_WEB=true
@@ -190,14 +188,13 @@ ofelia.job-run.task.volume='["/host1:/container1:ro", "/host2:/container2:rw"]'
 
 # Global settings on Ofelia container
 ofelia.log-level=DEBUG
-ofelia.slack-webhook=https://hooks.slack.com/...
 ofelia.enable-web=true
 ofelia.web-address=:8081
 ```
 
 ## Middleware Configuration
 
-### Webhooks (Recommended)
+### Webhooks
 ```ini
 # Define named webhooks
 [webhook "slack-alerts"]
@@ -242,7 +239,7 @@ ofelia.job-exec.backup.webhooks=slack
 
 **Bundled Presets**: `slack`, `discord`, `teams`, `matrix`, `ntfy`, `pushover`, `pagerduty`, `gotify`, `healthchecks`, `healthchecks-selfhosted`
 
-**Triggers**: `always` (default), `error`, `success`
+**Triggers**: `error` (default), `always`, `success`, `skipped`
 
 > See [Webhook Documentation](./webhooks.md) for full reference.
 
@@ -257,14 +254,6 @@ email-to = team@example.com
 email-from = ofelia@example.com
 mail-only-on-error = true      # Only send on failure
 mail-output-in-body = 50       # Last 50 output lines in the body (-1 = all, 0 = attachments)
-```
-
-### Slack (Deprecated)
-```ini
-# DEPRECATED - Use [webhook "name"] sections instead
-[global]
-slack-webhook = https://hooks.slack.com/services/...
-slack-only-on-error = false     # Send all notifications
 ```
 
 ### Save Reports
@@ -384,8 +373,8 @@ docker inspect ofelia | grep -A5 Mounts
 
 ### Configuration Not Reloading
 ```bash
-# Check if polling is enabled
-# Look for "docker-no-poll" or "poll-interval" settings
+# Check that config-poll-interval in the [docker] section is not 0
+# (default 10s)
 
 # Force reload by restarting
 docker restart ofelia
@@ -398,9 +387,10 @@ docker run -d --name ofelia \
 
 ### High CPU Usage
 ```bash
-# Reduce polling frequency
-export OFELIA_POLL_INTERVAL=60s
-
+# Reduce polling: raise config-poll-interval in the [docker] section, and
+# docker-poll-interval if it is not 0 (0, the default, is off; any other
+# value starts the poller). polling-fallback sets the interval used while
+# container events are not available.
 # Or switch to event-based monitoring
 export OFELIA_DOCKER_EVENTS=true
 
@@ -437,20 +427,24 @@ command = timeout 50m /scripts/task.sh
 ```bash
 # 1. Use event-based monitoring instead of polling
 OFELIA_DOCKER_EVENTS=true
+```
 
-# 2. Increase polling interval if needed
-OFELIA_POLL_INTERVAL=30s
+```ini
+[docker]
+# 2. Increase the interval at which the INI file is checked, if needed
+config-poll-interval = 30s
 
+[job-run "report"]
+schedule = @hourly
+image = alpine
+command = /report.sh
 # 3. Use no-overlap for long-running jobs
 no-overlap = true
-
 # 4. Bound run and service jobs
 max-runtime = 1h
-
 # 5. Limit history to reduce memory
 history-limit = 10
-
-# 6. Use delete=true for RunJobs
+# 6. Remove the container after the run
 delete = true
 ```
 
@@ -580,7 +574,7 @@ services:
 
 ## Notification Examples
 
-### Webhook Notifications (Recommended)
+### Webhook Notifications
 ```ini
 # Multi-service webhook notifications
 [webhook "slack-alerts"]
@@ -607,19 +601,6 @@ command = pg_dump mydb > /backup/db.sql
 webhooks = slack-alerts, discord-all
 ```
 
-### Slack Notification (Deprecated)
-```ini
-# DEPRECATED - Use [webhook "name"] sections instead
-[global]
-slack-webhook = https://hooks.slack.com/services/XXX/YYY/ZZZ
-slack-only-on-error = true
-
-[job-exec "backup"]
-schedule = @daily
-container = postgres
-command = pg_dump mydb > /backup/db.sql
-```
-
 ### Email Notification with TLS
 ```ini
 [global]
@@ -644,9 +625,8 @@ schedule = @daily
 container = app
 command = /important-task.sh
 
-# Slack for quick alerts (deprecated - prefer the webhook notification system)
-slack-webhook = https://hooks.slack.com/...
-slack-only-on-error = true
+# Slack for quick alerts: the [webhook "slack-alerts"] section above
+webhooks = slack-alerts
 
 # Email for detailed logs
 email-to = team@example.com

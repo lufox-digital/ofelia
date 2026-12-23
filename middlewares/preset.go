@@ -275,7 +275,7 @@ func (l *PresetLoader) Load(presetSpec string) (*Preset, error) {
 	}
 
 	// Not found anywhere
-	return nil, fmt.Errorf("preset %q not found (checked: bundled, local dirs, github, url)", presetSpec)
+	return nil, fmt.Errorf("preset %q not found (checked: bundled, local dirs, github, url)", RedactPreset(presetSpec))
 }
 
 // loadFromFile loads a preset from a local file
@@ -306,7 +306,7 @@ func (l *PresetLoader) loadFromGitHub(spec string) (*Preset, error) {
 
 	// Check trusted sources
 	if !l.isTrustedSource(spec) {
-		return nil, fmt.Errorf("preset source %q is not in trusted-preset-sources", spec)
+		return nil, fmt.Errorf("preset source %q is not in trusted-preset-sources", RedactPreset(spec))
 	}
 
 	return l.loadFromURL(url)
@@ -326,7 +326,7 @@ func (l *PresetLoader) loadFromURL(url string) (*Preset, error) {
 	}
 
 	// Validate URL for SSRF protection
-	if err := ValidateWebhookURL(url); err != nil {
+	if err := validatePresetURL(url); err != nil {
 		return nil, fmt.Errorf("preset URL validation failed: %w", err)
 	}
 
@@ -337,7 +337,7 @@ func (l *PresetLoader) loadFromURL(url string) (*Preset, error) {
 
 	preset, err := ParsePreset(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse preset from %s: %w", url, err)
+		return nil, fmt.Errorf("parse preset from %s: %w", RedactPreset(url), err)
 	}
 
 	// Cache the result
@@ -359,19 +359,19 @@ func (l *PresetLoader) fetchURL(url string) ([]byte, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create request for %s: %w", url, err)
+		return nil, fmt.Errorf("create request for %s: %w", RedactPreset(url), withoutURL(err))
 	}
 
 	// The request-level deadline is already set by the context above, so we
 	// don't add a Client.Timeout.
 	resp, err := l.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch preset from %s: %w", url, err)
+		return nil, fmt.Errorf("fetch preset from %s: %w", RedactPreset(url), withoutURL(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch preset from %s: HTTP %d", url, resp.StatusCode)
+		return nil, fmt.Errorf("fetch preset from %s: HTTP %d", RedactPreset(url), resp.StatusCode)
 	}
 
 	return readBodyWithLimit(resp.Body)
