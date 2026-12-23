@@ -266,6 +266,8 @@ save-only-on-error = false      # Save all executions
 
 ## Docker Compose Example
 
+Without [authentication](CONFIGURATION.md#web-ui-authentication) (`web-auth-enabled`), everyone who reaches the port can create and run jobs, so the example publishes it on `127.0.0.1` only.
+
 ```yaml
 version: "3.8"
 services:
@@ -285,7 +287,7 @@ services:
       ofelia.service: "true"
       ofelia.log-level: "INFO"
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
 
   app:
     image: myapp:latest
@@ -528,6 +530,9 @@ services:
 ```
 
 ### With Web UI and Notifications
+
+Without [authentication](CONFIGURATION.md#web-ui-authentication) (`web-auth-enabled`), everyone who reaches the port can create and run jobs, so the example publishes it on `127.0.0.1` only.
+
 ```yaml
 version: '3.8'
 services:
@@ -542,7 +547,7 @@ services:
       - OFELIA_WEB_ADDRESS=:8080
       - OFELIA_LOG_LEVEL=INFO
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   app:
     image: myapp:latest

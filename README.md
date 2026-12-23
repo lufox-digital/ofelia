@@ -359,6 +359,7 @@ In order to use this type of configuration, Ofelia needs access to the Docker so
 ```sh
 docker run -it --rm \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    -p 127.0.0.1:8081:8081 \
     -e OFELIA_ENABLE_WEB="true" \
     -e OFELIA_WEB_ADDRESS=":8081" \
     --label ofelia.enabled="true" \
@@ -368,6 +369,8 @@ docker run -it --rm \
         ghcr.io/lufox-digital/ofelia:latest daemon
 ```
 
+Without [authentication](docs/CONFIGURATION.md#web-ui-authentication) (`web-auth-enabled`), everyone who reaches the port can create and run jobs, so this command publishes it on `127.0.0.1` only.
+
 Global options are read only from labels of a container with
 `ofelia.enabled=true` and `ofelia.service=true`, and only these:
 
@@ -375,6 +378,7 @@ Global options are read only from labels of a container with
 - the mail options: `smtp-*`, `email-*`, `mail-only-on-error`, `mail-output-in-body`
 - `save-only-on-error`, `restore-history`, `restore-history-max-age`
 - `webhook-webhooks`, `webhook-preset-cache-ttl`, `webhook-default-preset`
+- `webhooks`, the deprecated name of `webhook-webhooks`, with a warning
 
 Ofelia ignores every other global label with a warning. The web UI, pprof and
 `save-folder` are among them; set these in the INI file, or the servers with

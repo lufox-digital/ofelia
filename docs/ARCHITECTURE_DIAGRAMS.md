@@ -471,7 +471,7 @@ sequenceDiagram
         Scheduler->>Scheduler: Reschedule job
         DB-->>Scheduler: Success
         Scheduler-->>Handler: Updated
-        Handler-->>Client: 200 {job: {...}}
+        Handler-->>Client: 200 (updated) or 201 (created), no body
     end
 ```
 

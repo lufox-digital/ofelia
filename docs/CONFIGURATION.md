@@ -215,7 +215,8 @@ services:
       ofelia.job-run.cleanup.command: "echo 'Daily cleanup'"
       ofelia.job-run.cleanup.delete: "true"
     ports:
-      - "8081:8081"
+      # Without web-auth-enabled, everyone who reaches the port can create and run jobs
+      - "127.0.0.1:8081:8081"
 
   app:
     image: myapp:latest

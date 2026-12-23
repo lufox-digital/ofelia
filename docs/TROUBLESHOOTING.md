@@ -855,14 +855,16 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/jobs
 **Symptoms**:
 ```
 HTTP 429 Too Many Requests
-Error: Too many authentication attempts
+Error: Too many login attempts
 ```
 
 **Diagnosis**:
 ```bash
-# 429: the limit is reached; 403: it is not (the request has no CSRF token).
+# "Too many login attempts" 429: the login limit is reached
+# "Rate limit exceeded" 429: the general limit of all requests is reached
+# 403: neither is reached (the request has no CSRF token)
 # The request counts as an attempt.
-curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8081/api/login
+curl -s -w '%{http_code}\n' -X POST http://localhost:8081/api/login
 ```
 
 **Solutions**:
@@ -895,8 +897,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8081/api/login
 # List all jobs
 curl http://localhost:8081/api/jobs
 
-# Check the last run of one job
-curl -s http://localhost:8081/api/jobs | jq '.[] | select(.name == "backup-db")'
+# Check the last run of one job; disabled jobs have a list of their own
+curl -s http://localhost:8081/api/jobs http://localhost:8081/api/jobs/disabled \
+  | jq '.[] | select(.name == "backup-db")'
 
 # Check scheduler logs
 docker logs ofelia | grep "backup-db"
@@ -1620,8 +1623,11 @@ docker port ofelia
    services:
      ofelia:
        ports:
-         - "8081:8081"  # host:container
+         - "127.0.0.1:8081:8081"  # [address:]host:container
    ```
+   Without the address, other machines reach the port too. Enable
+   [authentication](CONFIGURATION.md#web-ui-authentication) first: without it,
+   everyone who reaches the port can create and run jobs.
 
 ### Rate Limit Exceeded
 
