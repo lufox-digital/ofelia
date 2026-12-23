@@ -11,13 +11,13 @@ This guide provides solutions to common issues encountered when deploying, confi
 ### Health Check
 ```bash
 # Check overall health
-curl http://localhost:8080/health
+curl http://localhost:8081/health
 
 # Check readiness (503 if unhealthy)
-curl http://localhost:8080/ready
+curl http://localhost:8081/ready
 
 # Check liveness (always 200 if running)
-curl http://localhost:8080/live
+curl http://localhost:8081/live
 ```
 
 ### Logs Analysis
@@ -829,7 +829,7 @@ Error: Invalid or expired token
 **Diagnosis**:
 ```bash
 # Check token expiry
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/jobs
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/jobs
 ```
 
 **Solutions**:
@@ -837,8 +837,8 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/jobs
 1. **Token expired, or the daemon restarted**: sessions are kept in memory, so every restart ends them. Log in again; there is no refresh endpoint.
    ```bash
    # The login needs a single-use CSRF token
-   CSRF=$(curl -s http://localhost:8080/api/csrf-token | jq -r .csrf_token)
-   curl -X POST http://localhost:8080/api/login \
+   CSRF=$(curl -s http://localhost:8081/api/csrf-token | jq -r .csrf_token)
+   curl -X POST http://localhost:8081/api/login \
      -H "Content-Type: application/json" \
      -H "X-CSRF-Token: $CSRF" \
      -d '{"username":"admin","password":"your-password"}'
@@ -861,7 +861,7 @@ Error: Too many authentication attempts
 **Diagnosis**:
 ```bash
 # Check rate limit status
-curl -I http://localhost:8080/api/login
+curl -I http://localhost:8081/api/login
 ```
 
 **Solutions**:
@@ -892,10 +892,10 @@ curl -I http://localhost:8080/api/login
 **Diagnosis**:
 ```bash
 # List all jobs
-curl http://localhost:8080/api/jobs
+curl http://localhost:8081/api/jobs
 
 # Check job status
-curl http://localhost:8080/api/jobs/backup-db
+curl http://localhost:8081/api/jobs/backup-db
 
 # Check scheduler logs
 docker logs ofelia | grep "backup-db"
@@ -906,7 +906,7 @@ docker logs ofelia | grep "backup-db"
 1. **Schedule not reached yet**:
    ```bash
    # Manual trigger for testing
-   curl -X POST http://localhost:8080/api/jobs/run \
+   curl -X POST http://localhost:8081/api/jobs/run \
      -H "Content-Type: application/json" \
      -d '{"name":"backup-db"}'
    ```
@@ -920,7 +920,7 @@ docker logs ofelia | grep "backup-db"
 3. **Job disabled**:
    ```bash
    # Enable job
-   curl -X POST http://localhost:8080/api/jobs/enable \
+   curl -X POST http://localhost:8081/api/jobs/enable \
      -d '{"name":"backup-db"}'
    ```
 
@@ -1079,7 +1079,7 @@ Error: Command not found
 **Diagnosis**:
 ```bash
 # Get job history
-curl http://localhost:8080/api/jobs/backup-db/history
+curl http://localhost:8081/api/jobs/backup-db/history
 
 # Check execution logs
 docker logs ofelia | grep "backup-db"
@@ -1578,10 +1578,10 @@ Error: permission denied
 **Diagnosis**:
 ```bash
 # Check if server is running
-curl http://localhost:8080/health
+curl http://localhost:8081/health
 
 # Check port binding
-netstat -tulpn | grep 8080
+netstat -tulpn | grep 8081
 
 # Check container ports
 docker port ofelia
@@ -1593,13 +1593,13 @@ docker port ofelia
    ```ini
    [global]
    enable-web = true
-   web-address = :8080
+   web-address = :8081
    ```
 
 2. **Port conflict**:
    ```bash
-   # Check what's using port 8080
-   sudo lsof -i :8080
+   # Check what's using port 8081
+   sudo lsof -i :8081
 
    # Use different port
    web-address = :9090
@@ -1608,10 +1608,10 @@ docker port ofelia
 3. **Firewall blocking**:
    ```bash
    # Allow port through firewall
-   sudo ufw allow 8080/tcp
+   sudo ufw allow 8081/tcp
 
    # Or iptables
-   sudo iptables -A INPUT -p tcp --dport 8080 -j ACCEPT
+   sudo iptables -A INPUT -p tcp --dport 8081 -j ACCEPT
    ```
 
 4. **Docker port mapping**:
@@ -1619,7 +1619,7 @@ docker port ofelia
    services:
      ofelia:
        ports:
-         - "8080:8080"  # host:container
+         - "8081:8081"  # host:container
    ```
 
 ### Rate Limit Exceeded
@@ -1790,7 +1790,7 @@ Error: no route to host
 docker stats ofelia
 
 # Check job execution time
-curl http://localhost:8080/api/jobs/slow-job/history
+curl http://localhost:8081/api/jobs/slow-job/history
 
 # Profile application
 # Enable pprof if configured
@@ -1927,10 +1927,10 @@ echo "=== Container Stats ==="
 docker stats --no-stream ofelia
 
 echo "=== Health Check ==="
-curl -s http://localhost:8080/health | jq .
+curl -s http://localhost:8081/health | jq .
 
 echo "=== Jobs Status ==="
-curl -s http://localhost:8080/api/jobs | jq .
+curl -s http://localhost:8081/api/jobs | jq .
 
 echo "=== Configuration ==="
 docker exec ofelia cat /etc/ofelia/config.ini

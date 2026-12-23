@@ -184,12 +184,13 @@ docker run -d \
 ofelia.job-run.task.environment='["FOO=bar", "BAZ=qux"]'
 
 # Multiple volumes (JSON array)
-ofelia.job-run.task.volume='["/host1:/container1:ro", "/host2:/container2:rw"]'
+# Host paths need allow-host-jobs-from-labels = true in the INI file
+ofelia.job-run.task.volume='["config:/config:ro", "data:/data:rw"]'
 
-# Global settings on Ofelia container
+# Global settings on Ofelia container (the web UI is not available as a label)
+ofelia.enabled=true
+ofelia.service=true
 ofelia.log-level=DEBUG
-ofelia.enable-web=true
-ofelia.web-address=:8081
 ```
 
 ## Middleware Configuration
@@ -276,10 +277,13 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./ofelia.ini:/etc/ofelia/config.ini:ro
+    environment:
+      OFELIA_ENABLE_WEB: "true"
+      OFELIA_WEB_ADDRESS: ":8081"
     labels:
+      ofelia.enabled: "true"
+      ofelia.service: "true"
       ofelia.log-level: "INFO"
-      ofelia.enable-web: "true"
-      ofelia.web-address: ":8081"
     ports:
       - "8081:8081"
 

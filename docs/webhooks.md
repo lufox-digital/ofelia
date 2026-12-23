@@ -133,8 +133,8 @@ services:
       ofelia.service: "true"
 
       # Global webhook settings (use the same webhook-* names as the INI [global] section)
+      # webhook-allowed-hosts is accepted only in the INI file
       ofelia.webhook-webhooks: "slack-alerts"
-      ofelia.webhook-allowed-hosts: "hooks.slack.com,discord.com"
 
       # Define webhooks
       ofelia.webhook.slack-alerts.preset: slack

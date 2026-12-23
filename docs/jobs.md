@@ -191,13 +191,17 @@ Then you can check output in host machine file `/tmp/test/date`
 
 ### Running Ofelia in Docker
 
+From labels, a job can mount named volumes. Host paths such as
+`/tmp/test:/tmp/test:rw` need `allow-host-jobs-from-labels = true` in the INI
+file; otherwise Ofelia drops the job and logs an error.
+
 ```sh
 docker run -it --rm \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
     --label ofelia.enabled=true \
     --label ofelia.job-run.print-write-date.schedule="@every 5s" \
     --label ofelia.job-run.print-write-date.image="alpine:latest" \
-    --label ofelia.job-run.print-write-date.volume="/tmp/test:/tmp/test:rw" \
+    --label ofelia.job-run.print-write-date.volume="test-data:/tmp/test:rw" \
     --label ofelia.job-run.print-write-date.environment="FOO=bar" \
     --label ofelia.job-run.print-write-date.command="sh -c 'date | tee -a /tmp/test/date'" \
         ghcr.io/lufox-digital/ofelia:latest daemon

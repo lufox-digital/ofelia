@@ -359,18 +359,24 @@ In order to use this type of configuration, Ofelia needs access to the Docker so
 ```sh
 docker run -it --rm \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
-    --label ofelia.save-folder="/var/log/ofelia_reports" \
-    --label ofelia.save-only-on-error="true" \
+    -e OFELIA_ENABLE_WEB="true" \
+    -e OFELIA_WEB_ADDRESS=":8081" \
+    --label ofelia.enabled="true" \
+    --label ofelia.service="true" \
     --label ofelia.log-level="INFO" \
-    --label ofelia.enable-web="true" \
-    --label ofelia.web-address=":8081" \
-    --label ofelia.enable-pprof="true" \
-    --label ofelia.pprof-address="127.0.0.1:8080" \
+    --label ofelia.save-only-on-error="true" \
         ghcr.io/lufox-digital/ofelia:latest daemon
 ```
 
+Global options are read only from labels of a container with
+`ofelia.enabled=true` and `ofelia.service=true`, and only options that are safe
+to take from a label: logging, `max-runtime`, mail, and parts of the save and
+webhook options. Ofelia ignores every other global label with a warning. The web
+UI, pprof and `save-folder` are among them; set these in the INI file, or the
+servers with flags or environment variables.
+
 Labels format: `ofelia.<JOB_TYPE>.<JOB_NAME>.<JOB_PARAMETER>=<PARAMETER_VALUE>`.
-This type of configuration supports all the capabilities provided by INI files, including the global logging options.
+Job labels take the same parameters as the INI file. By default, Ofelia refuses `job-local` and `job-compose` from labels, and jobs that mount host paths; see [Security](docs/SECURITY.md).
 For `job-exec` labels, Ofelia automatically prefixes the job name to avoid collisions. By default the prefix is the Docker Compose service name (label `com.docker.compose.service`), falling back to the container name. Labels such as `ofelia.job-exec.optimize.schedule` and `ofelia.job-exec.optimize.command` on the Compose service `gitlab`, or on a plain container named `gitlab`, will result in a job called `gitlab.optimize`. When one daemon watches several Compose projects that reuse a service name, set `[global] job-exec-label-scope` to `container`, `container-service` or `project-service`; see [Cross-Container Job References](docs/CONFIGURATION.md#cross-container-job-references-docker-compose).
 
 Also, it is possible to configure `job-exec` by setting labels configurations on the target container. To do that, additional label `ofelia.enabled=true` need to be present on the target container.
@@ -455,8 +461,11 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
-      ofelia.job-local.my-test-job.schedule: "@every 5s"
-      ofelia.job-local.my-test-job.command: "date"
+      ofelia.enabled: "true"
+      ofelia.service: "true"
+      ofelia.job-run.my-test-job.schedule: "@every 5s"
+      ofelia.job-run.my-test-job.image: "alpine:latest"
+      ofelia.job-run.my-test-job.command: "date"
   nginx:
     image: nginx
     labels:
