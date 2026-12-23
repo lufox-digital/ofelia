@@ -1365,7 +1365,7 @@ type jobConfig interface {
 	GetJobSource() JobSource
 	SetJobSource(JobSource)
 	ResetMiddlewares(...core.Middleware)
-	notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig)
+	middlewareConfigs() jobMiddlewareConfigs
 }
 
 // reconcileParsedJob decides whether a parsed job should be added to current.
@@ -1451,7 +1451,7 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 		if c.forgetRefusedChange(name) && c.sh.GetAnyJob(name) == core.Job(oldJob) {
 			c.sh.DiscardRefusal(name)
 		}
-		c.takeOverWebhooks(oldJob, newJob)
+		c.takeOverMiddlewareSettings(oldJob, newJob)
 		return false
 	}
 	// Another job holds the name, such as a job from the state file, which
@@ -1489,17 +1489,19 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 	return true
 }
 
-// takeOverWebhooks gives oldJob the webhooks of its reloaded definition. The
-// hash does not cover them: a new value needs another middleware chain, not
-// another registration.
-func (c *Config) takeOverWebhooks(oldJob, newJob jobConfig) {
-	old, parsed := oldJob.webhookConfig(), newJob.webhookConfig()
-	if old.Webhooks == parsed.Webhooks {
+// takeOverMiddlewareSettings gives oldJob the overlap, save, mail and webhook
+// settings of its reloaded definition. The hash does not cover them: a new
+// value needs another middleware chain, not another registration.
+func (c *Config) takeOverMiddlewareSettings(oldJob, newJob jobConfig) {
+	old, parsed := oldJob.middlewareConfigs(), newJob.middlewareConfigs()
+	oldWebhooks, webhooks := oldJob.webhookConfig(), newJob.webhookConfig()
+	if old.same(parsed) && oldWebhooks.Webhooks == webhooks.Webhooks {
 		return
 	}
-	old.mu.Lock()
-	old.Webhooks = parsed.Webhooks
-	old.mu.Unlock()
+	oldWebhooks.mu.Lock()
+	*old.Overlap, *old.Save, *old.Mail = *parsed.Overlap, *parsed.Save, *parsed.Mail
+	oldWebhooks.Webhooks = webhooks.Webhooks
+	oldWebhooks.mu.Unlock()
 	c.rebuildMiddlewares(oldJob)
 }
 
@@ -1619,11 +1621,9 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	// mergeNotificationDefaults — naturally picks
 	// up fresh label values for any new or changed job. See #652.
 	//
-	// LIMITATION (documented in cli/config_global_merge.go header): jobs
-	// whose own labels did not change in this reconcile pass (hash-equal in
-	// replaceIfChanged) keep their previously-inherited per-job middleware
-	// values until the next per-job change or daemon restart. Matches the
-	// existing INI live-reload behavior. See #652 follow-up scope.
+	// LIMITATION (documented in cli/config_global_merge.go header): only the
+	// label jobs are assembled again here; INI jobs and jobs from the web API
+	// keep the values they inherited.
 	prevLogLevel := c.Global.LogLevel
 	prevCooldown := c.Global.NotificationCooldown
 	_ = c.applyAllowListedGlobals(parsedLabelConfig)
@@ -1758,12 +1758,19 @@ type ExecJobConfig struct {
 	JobSource                 JobSource `json:"-" mapstructure:"-"`
 }
 
-// jobNotificationConfigs bundles the three per-job middleware config pointers
-// so buildJobMiddlewares satisfies the S107 ≤7-parameter rule.
-type jobNotificationConfigs struct {
+// jobMiddlewareConfigs points to the middleware settings of a job, without its
+// webhooks (see JobWebhookConfig).
+type jobMiddlewareConfigs struct {
 	Overlap *middlewares.OverlapConfig
 	Save    *middlewares.SaveConfig
 	Mail    *middlewares.MailConfig
+}
+
+// same reports whether a and b hold the same settings.
+func (a jobMiddlewareConfigs) same(b jobMiddlewareConfigs) bool {
+	return *a.Overlap == *b.Overlap &&
+		reflect.DeepEqual(a.Save, b.Save) &&
+		middlewares.SameMailSettings(a.Mail, b.Mail)
 }
 
 // buildJobMiddlewares replaces the middlewares of job j by the standard
@@ -1776,7 +1783,7 @@ type jobNotificationConfigs struct {
 func buildJobMiddlewares(
 	logger *slog.Logger,
 	j apiJob,
-	cfg jobNotificationConfigs,
+	cfg jobMiddlewareConfigs,
 	wm *middlewares.WebhookManager,
 	webhookNames []string,
 	scheduler []core.Middleware,
@@ -1793,8 +1800,7 @@ func buildJobMiddlewares(
 
 func (c *ExecJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ExecJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames(), scheduler)
+		c.middlewareConfigs(), wm, c.GetWebhookNames(), scheduler)
 }
 
 // GetJobSource reports where this job was defined, INI or container labels.
@@ -1845,8 +1851,7 @@ type RunJobConfig struct {
 
 func (c *RunJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames(), scheduler)
+		c.middlewareConfigs(), wm, c.GetWebhookNames(), scheduler)
 }
 
 // GetJobSource reports where this job was defined, INI or container labels.
@@ -1915,20 +1920,17 @@ func (c *ComposeJobConfig) SetJobSource(s JobSource) { c.JobSource = s }
 
 func (c *LocalJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.LocalJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames(), scheduler)
+		c.middlewareConfigs(), wm, c.GetWebhookNames(), scheduler)
 }
 
 func (c *ComposeJobConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.ComposeJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames(), scheduler)
+		c.middlewareConfigs(), wm, c.GetWebhookNames(), scheduler)
 }
 
 func (c *RunServiceConfig) buildMiddlewares(logger *slog.Logger, wm *middlewares.WebhookManager, scheduler ...core.Middleware) {
 	buildJobMiddlewares(logger, &c.RunServiceJob,
-		jobNotificationConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig},
-		wm, c.GetWebhookNames(), scheduler)
+		c.middlewareConfigs(), wm, c.GetWebhookNames(), scheduler)
 }
 
 // DockerConfig holds the daemon's Docker-side settings: which containers are

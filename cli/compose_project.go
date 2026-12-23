@@ -174,7 +174,7 @@ func (c *Config) keepLastLoadedComposeJobs(parsed *Config) {
 		kept := 0
 		for jobName, j := range c.ComposeJobs {
 			if j.composeRegistration == name && parsed.ComposeJobs[jobName] == nil {
-				parsed.ComposeJobs[jobName] = j
+				parsed.ComposeJobs[jobName] = j.definition()
 				kept++
 			}
 		}
@@ -185,6 +185,22 @@ func (c *Config) keepLastLoadedComposeJobs(parsed *Config) {
 	// A retained definition may use a different project name than the newly
 	// rejected model. Check the actual jobs again before updating the scheduler.
 	parsed.rejectDuplicateComposeJobIdentities()
+}
+
+// definition returns the job as expandComposeProject created it, before job
+// assembly. The running job is not handed to a reload itself: assembly would
+// write to it while it runs, and a changed [global] value would look applied.
+func (c *ComposeJobConfig) definition() *ComposeJobConfig {
+	return &ComposeJobConfig{
+		composeRegistration: c.composeRegistration,
+		ComposeJob: core.ComposeJob{
+			BareJob: core.BareJob{Name: c.Name, Schedule: c.Schedule},
+			Service: c.Service,
+			Project: c.Project,
+		},
+		OverlapConfig: c.OverlapConfig,
+		JobSource:     c.JobSource,
+	}
 }
 
 // scheduleRecordKept reports whether the schedule record of name stays: the

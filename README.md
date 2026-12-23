@@ -452,6 +452,9 @@ previous run. `[global] max-runtime` is the exception: a job without a value
 of its own reads it while it runs, so a change applies without
 re-registering, to the next run and to a run in progress, measured from that
 run's start.
+A change of the `no-overlap`, mail, save or webhook settings of a job applies
+without re-registering as well: a run in progress is not cancelled, and the
+job keeps its history.
 Changes to `history-limit`, the retry settings, the workflow settings
 `depends-on`, `on-success` and `on-failure`, and parallelism take effect only
 after a restart. Label-defined jobs pass the same security policy on a reload

@@ -107,6 +107,7 @@ func TestReload_KeepsScheduleStateMode(t *testing.T) {
 	c.buildSchedulerMiddlewares(c.sh)
 	c.dockerHandler = &DockerHandler{ctx: context.Background(), logger: logger}
 	c.levelVar = &slog.LevelVar{}
+	c.registerAllJobs()
 	old := c.ComposeJobs["shop.backup"]
 	require.NotNil(t, old)
 
