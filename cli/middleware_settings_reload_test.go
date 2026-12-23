@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -182,6 +183,50 @@ func TestReload_ChangedGlobalMailSettingReachesTheJob(t *testing.T) {
 	reload(job)
 	assert.Empty(t, host.attached(cfg.sh.GetAnyJob("job")))
 	assert.Same(t, registered, cfg.sh.GetAnyJob("job"))
+}
+
+// The jobs of a Compose project that a reload rejects are kept, and follow the
+// changes of [global] like every other job, while it is rejected and after it
+// loads again.
+func TestReload_GlobalMailSettingReachesTheKeptJobsOfARejectedProject(t *testing.T) {
+	composePath := writeFile(t, t.TempDir(), "compose.yaml", shopCompose)
+	body := func(global string) string {
+		return "[global]\nemail-to = a@example.com\n" + global + "[compose-project \"shop\"]\nfile = " + composePath + "\n"
+	}
+	writeCompose := func(content string) {
+		require.NoError(t, os.WriteFile(composePath, []byte(content), 0o600))
+	}
+	cfg, reload := bootConfig(t, body("smtp-host = old.example.com\n"))
+	job := cfg.sh.GetAnyJob("shop.backup")
+	require.NotNil(t, job)
+	require.NoError(t, cfg.sh.DisableJob("shop.backup"))
+	host := middlewareSetting{config: reflect.TypeFor[middlewares.MailConfig](), field: "SMTPHost"}
+	port := middlewareSetting{config: reflect.TypeFor[middlewares.MailConfig](), field: "SMTPPort"}
+	folder := middlewareSetting{config: reflect.TypeFor[middlewares.SaveConfig](), field: "SaveFolder"}
+	overlap := middlewareSetting{config: reflect.TypeFor[middlewares.OverlapConfig](), field: "NoOverlap"}
+	require.Equal(t, true, overlap.attached(job), "concurrency: forbid")
+
+	changed := body("smtp-host = new.example.com\nsmtp-port = 2525\nsave-folder = /srv/a\n")
+	for _, step := range []struct{ name, compose string }{
+		{"rejected", "jobs: ["}, {"loads again", shopCompose},
+	} {
+		writeCompose(step.compose)
+		reload(changed)
+		require.Equal(t, step.name == "rejected", cfg.composeRejected["shop"], step.name)
+		assert.Equal(t, 2525, port.attached(job), step.name)
+		assert.Equal(t, "new.example.com", host.attached(job), step.name)
+		assert.Equal(t, "/srv/a", folder.attached(job), step.name)
+		assert.Equal(t, true, overlap.attached(job), step.name)
+
+		chain := job.Middlewares()
+		reload(changed)
+		require.Len(t, job.Middlewares(), len(chain), step.name)
+		for i := range chain {
+			assert.Same(t, chain[i], job.Middlewares()[i], "%s: %T was built again", step.name, chain[i])
+		}
+	}
+	assert.Same(t, job, cfg.sh.GetAnyJob("shop.backup"), "the job was replaced")
+	assert.True(t, cfg.sh.IsJobDisabled("shop.backup"), "the job lost its pause")
 }
 
 // The labels of a container are read again on every container event and follow

@@ -45,10 +45,13 @@ import (
 //
 // mergeNotificationDefaults (cli/config.go) copies c.Global.MailConfig /
 // SaveConfig into per-job middleware configs at job-prep time.
-// A container event assembles the label jobs again, so applyAllowListedGlobals
-// makes the new global values visible to them. INI jobs and jobs from the web
-// API are not assembled there: INI jobs get the values with the next reload
-// of the INI file, which assembles them (cli/config.go::iniConfigUpdate).
+// A label fills a global only while it is unset (PRECEDENCE POLICY), so a
+// changed value of a label that is already applied does not arrive with a
+// container event. A value that does arrive reaches the label jobs at once,
+// because the event assembles them again. INI jobs and jobs from the web API
+// are not assembled there: INI jobs get current label values with the next
+// reload of the INI file, which starts from the file and merges the labels
+// again (cli/config.go::iniConfigUpdate).
 
 // mergeMailGlobals copies operator-tunable Mail globals from src into dst.
 // Returns true when any field was overwritten. Split into per-section
