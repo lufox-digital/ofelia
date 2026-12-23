@@ -61,3 +61,25 @@ func TestAddJob_LinksAJobThatIsAddedLater(t *testing.T) {
 	require.NoError(t, s.AddJob(&BareJob{Name: "b", Schedule: TriggeredSchedule}))
 	assert.Len(t, s.cron.DependenciesByName("b"), 1)
 }
+
+// A job that names a missing one, or one that closes a circle, does not cost
+// the other jobs their links.
+func TestStart_LinksTheOtherJobsWhenOneLinkFails(t *testing.T) {
+	t.Parallel()
+	logger, handler := test.NewTestLoggerWithHandler()
+	s := NewScheduler(logger)
+	job := func(name string, onFailure ...string) *BareJob {
+		return &BareJob{Name: name, Schedule: TriggeredSchedule, OnFailure: onFailure}
+	}
+	for _, j := range []Job{job("a", "missing"), job("b", "circle"), job("circle", "b"), job("c", "alert"), job("alert")} {
+		require.NoError(t, s.AddJob(j))
+	}
+	require.NoError(t, s.Start())
+	t.Cleanup(func() { _ = s.StopWithTimeout(5 * time.Second) })
+	assert.Len(t, s.cron.DependenciesByName("alert"), 1)
+	assert.True(t, handler.HasError(`"missing" not found`))
+	assert.True(t, handler.HasError("circular dependency"))
+
+	require.NoError(t, s.AddJob(job("missing")))
+	assert.Len(t, s.cron.DependenciesByName("missing"), 1)
+}
