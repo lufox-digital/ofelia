@@ -44,6 +44,32 @@ var (
 	ErrExecOutcomeUnknown = errors.New("exec outcome unknown")
 )
 
+// unrepeatableError is the error Unrepeatable returns.
+type unrepeatableError struct {
+	err error
+}
+
+func (e *unrepeatableError) Error() string { return e.err.Error() }
+func (e *unrepeatableError) Unwrap() error { return e.err }
+
+// Unrepeatable marks err, without changing its text, as the error of a run
+// whose work may still be going on or may have succeeded, for example because
+// the connection to the Docker daemon broke while the command ran. A retry
+// could then run the work twice.
+func Unrepeatable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &unrepeatableError{err: err}
+}
+
+// IsUnrepeatable reports whether err or an error it wraps was marked with
+// Unrepeatable.
+func IsUnrepeatable(err error) bool {
+	_, ok := errors.AsType[*unrepeatableError](err)
+	return ok
+}
+
 // ContainerNotFoundError indicates a container was not found.
 type ContainerNotFoundError struct {
 	ID string

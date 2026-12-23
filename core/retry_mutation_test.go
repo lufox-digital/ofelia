@@ -334,25 +334,23 @@ func TestRetryExecutor_WarningLogFormat(t *testing.T) {
 	}
 
 	// Check first warning: attempt+1=1, MaxRetries+1=4
-	if !strings.Contains(handler.warnings[0], "attempt=1") || !strings.Contains(handler.warnings[0], "maxRetries=4") {
-		t.Errorf("first warning should contain attempt=1 and maxRetries=4, got: %s", handler.warnings[0])
+	if !strings.Contains(handler.warnings[0], "attempt=1") || !strings.Contains(handler.warnings[0], "maxAttempts=4") {
+		t.Errorf("first warning should contain attempt=1 and maxAttempts=4, got: %s", handler.warnings[0])
 	}
 	// Check second warning
-	if !strings.Contains(handler.warnings[1], "attempt=2") || !strings.Contains(handler.warnings[1], "maxRetries=4") {
-		t.Errorf("second warning should contain attempt=2 and maxRetries=4, got: %s", handler.warnings[1])
+	if !strings.Contains(handler.warnings[1], "attempt=2") || !strings.Contains(handler.warnings[1], "maxAttempts=4") {
+		t.Errorf("second warning should contain attempt=2 and maxAttempts=4, got: %s", handler.warnings[1])
 	}
 	// Check third warning
-	if !strings.Contains(handler.warnings[2], "attempt=3") || !strings.Contains(handler.warnings[2], "maxRetries=4") {
-		t.Errorf("third warning should contain attempt=3 and maxRetries=4, got: %s", handler.warnings[2])
+	if !strings.Contains(handler.warnings[2], "attempt=3") || !strings.Contains(handler.warnings[2], "maxAttempts=4") {
+		t.Errorf("third warning should contain attempt=3 and maxAttempts=4, got: %s", handler.warnings[2])
 	}
 
-	// Also verify metrics record the correct attempt numbers
-	// Metrics record: attempt+1 for failures
-	if len(metrics.retries) < 3 {
-		t.Fatalf("expected at least 3 retry metrics, got %d", len(metrics.retries))
+	// The three retries are recorded; the first run is not one of them.
+	if len(metrics.retries) != 3 {
+		t.Fatalf("expected 3 retry metrics, got %d", len(metrics.retries))
 	}
-	// The retry metrics during the loop should have attempt values 1, 2, 3
-	for i, r := range metrics.retries[:3] {
+	for i, r := range metrics.retries {
 		expectedAttempt := i + 1
 		if r.attempt != expectedAttempt {
 			t.Errorf("retry metric %d: expected attempt=%d, got %d", i, expectedAttempt, r.attempt)
@@ -366,7 +364,7 @@ func TestRetryExecutor_WarningLogFormat(t *testing.T) {
 //
 //	ARITHMETIC_BASE at line 127:35 (config.MaxRetries+1 in error message)
 //
-// Final error log: "Job %s failed after %d retries: %v"
+// Final error log: "Job %s failed after %d attempts: %v"
 // The %d should be config.MaxRetries+1 (total attempts including the initial one).
 func TestRetryExecutor_ErrorLogFormat(t *testing.T) {
 	t.Parallel()
@@ -393,16 +391,16 @@ func TestRetryExecutor_ErrorLogFormat(t *testing.T) {
 		t.Fatalf("expected 1 error log, got %d: %v", len(handler.errors), handler.errors)
 	}
 
-	// Error format: "Job %s failed after %d retries: %v"
+	// Error format: "Job %s failed after %d attempts: %v"
 	// MaxRetries=2, so %d should be 3 (MaxRetries+1)
-	if !strings.Contains(handler.errors[0], "failed after 3 retries") {
-		t.Errorf("error log should contain 'failed after 3 retries', got: %s", handler.errors[0])
+	if !strings.Contains(handler.errors[0], "failed after 3 attempts") {
+		t.Errorf("error log should contain 'failed after 3 attempts', got: %s", handler.errors[0])
 	}
 
-	// Also check the final metrics recording: MaxRetries+1 = 3
+	// The last recorded retry is number MaxRetries = 2
 	lastMetric := metrics.retries[len(metrics.retries)-1]
-	if lastMetric.attempt != 3 {
-		t.Errorf("final retry metric should have attempt=3 (MaxRetries+1), got %d", lastMetric.attempt)
+	if lastMetric.attempt != 2 {
+		t.Errorf("final retry metric should have attempt=2 (MaxRetries), got %d", lastMetric.attempt)
 	}
 }
 
@@ -580,8 +578,7 @@ func TestRetryExecutor_ExponentialFormulaExact(t *testing.T) {
 }
 
 // TestRetryExecutor_MetricsAttemptValues verifies that metrics record the correct
-// attempt values (attempt+1 for in-loop failures, MaxRetries+1 for final failure).
-// This targets ARITHMETIC_BASE at lines 112 and 127/134.
+// number of each retry, and never the first run.
 func TestRetryExecutor_MetricsAttemptValues(t *testing.T) {
 	t.Parallel()
 
@@ -603,11 +600,11 @@ func TestRetryExecutor_MetricsAttemptValues(t *testing.T) {
 	})
 
 	// Expected retry records:
-	// Loop: attempt=0 -> RecordJobRetry("metrics-test", 1, false)
-	// Loop: attempt=1 -> RecordJobRetry("metrics-test", 2, false)
-	// Loop: attempt=2 -> RecordJobRetry("metrics-test", 3, false)
-	// Final: RecordJobRetry("metrics-test", 4, false)  (MaxRetries+1 = 4)
-	expectedAttempts := []int{1, 2, 3, 4}
+	// first run -> none
+	// retry 1 -> RecordJobRetry("metrics-test", 1, false)
+	// retry 2 -> RecordJobRetry("metrics-test", 2, false)
+	// retry 3 -> RecordJobRetry("metrics-test", 3, false)
+	expectedAttempts := []int{1, 2, 3}
 
 	if len(metrics.retries) != len(expectedAttempts) {
 		t.Fatalf("expected %d retry records, got %d: %+v",

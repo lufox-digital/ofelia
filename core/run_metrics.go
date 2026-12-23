@@ -20,6 +20,9 @@ type JobRunRecorder interface {
 	// RecordRunSkipped records that a middleware skipped the run, for example
 	// because of no-overlap.
 	RecordRunSkipped()
+	// RecordRetryDelay records how long a run waited before a retry that then
+	// started.
+	RecordRetryDelay(seconds float64)
 }
 
 // observeRun records that the run of e started and returns the function that
