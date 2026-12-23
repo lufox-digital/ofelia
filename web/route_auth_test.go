@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/netresearch/ofelia/core"
+	"github.com/netresearch/ofelia/metrics"
 )
 
 // The authorization boundary is one prefix rule plus an allowlist in
@@ -68,6 +69,7 @@ func newAuthTestServer(t *testing.T) (*Server, *HealthChecker) {
 // itself public — and that a valid token gets past the middleware everywhere.
 func TestRouteAuthExpectations(t *testing.T) {
 	srv, hc := newAuthTestServer(t)
+	srv.RegisterMetricsEndpoint(metrics.NewCollector())
 	handler := srv.HTTPServer().Handler
 
 	ui, err := uiHandler()
@@ -122,6 +124,7 @@ func TestRouteAuthExpectations(t *testing.T) {
 // this test — never a side effect of a route-table change.
 func TestPublicRoutesAreExactlyDeclared(t *testing.T) {
 	srv, hc := newAuthTestServer(t)
+	srv.RegisterMetricsEndpoint(metrics.NewCollector())
 	ui, err := uiHandler()
 	require.NoError(t, err)
 
@@ -142,7 +145,8 @@ func TestPublicRoutesAreExactlyDeclared(t *testing.T) {
 		"/healthz",
 		"/ready",
 		"/live",
-		"/", // static single-page UI shell; all data sits behind /api/
+		"/metrics", // only with enable-metrics: aggregate numbers for a scraper without a login
+		"/",        // static single-page UI shell; all data sits behind /api/
 	}
 	require.ElementsMatch(t, want, public,
 		"the set of public routes changed; if that is intended, update this list deliberately "+
