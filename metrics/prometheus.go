@@ -151,8 +151,9 @@ func (mc *Collector) ObserveHistogram(name string, value float64) {
 	}
 }
 
-// RecordJobRetry records a job retry attempt
-func (mc *Collector) RecordJobRetry(jobName string, attempt int, success bool) {
+// RecordJobRetry records a retry of a job that ended. The first run of the job
+// is not a retry.
+func (mc *Collector) RecordJobRetry(jobName string, retry int, success bool) {
 	// Increment total retries counter
 	mc.IncrementCounter("ofelia_job_retries_total", 1)
 
@@ -162,11 +163,11 @@ func (mc *Collector) RecordJobRetry(jobName string, attempt int, success bool) {
 	} else {
 		mc.IncrementCounter("ofelia_job_retry_failed_total", 1)
 	}
+}
 
-	// Record attempt number in histogram (simplified - just track the attempt count)
-	// Use attempt number as a proxy for delay (higher attempts = longer delays)
-	delaySeconds := float64(attempt) // Simplified: each attempt represents increasing delay
-	mc.ObserveHistogram("ofelia_job_retry_delay_seconds", delaySeconds)
+// RecordRetryDelay records how long a run waited before a retry.
+func (mc *Collector) RecordRetryDelay(seconds float64) {
+	mc.ObserveHistogram("ofelia_job_retry_delay_seconds", seconds)
 }
 
 // RecordRunStart records that a job run is in progress.
@@ -308,8 +309,8 @@ func (mc *Collector) Handler() http.HandlerFunc {
 }
 
 // InitDefaultMetrics registers the metrics ofelia exports out of the box —
-// job execution, service state, HTTP, Docker API, container monitoring, cron
-// and workflow — then seeds ofelia_up to 1 and ofelia_jobs_running to 0.
+// job execution, service state, HTTP, Docker API, container monitoring, retry,
+// cron and workflow — then seeds ofelia_up to 1 and ofelia_jobs_running to 0.
 // Call it once, directly after NewCollector: registration replaces any metric
 // already held under the same name, so a second call discards every counter,
 // gauge and histogram value collected so far.
@@ -340,6 +341,13 @@ func (mc *Collector) InitDefaultMetrics() {
 	mc.RegisterHistogram("ofelia_container_wait_duration_seconds", "Time spent waiting for a job container to exit in seconds",
 		runDurationBuckets)
 
+	// Retry metrics
+	mc.RegisterCounter("ofelia_job_retries_total", "Total job retries that ended, without the first run of a job")
+	mc.RegisterCounter("ofelia_job_retry_success_total", "Total successful job retries")
+	mc.RegisterCounter("ofelia_job_retry_failed_total", "Total failed job retries")
+	mc.RegisterHistogram("ofelia_job_retry_delay_seconds", "Wait before a job retry in seconds",
+		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 300, 1800, 3600})
+
 	// go-cron ObservabilityHooks metrics
 	mc.RegisterCounter("ofelia_cron_jobs_started_total", "Total job dispatches, including ones that were then skipped")
 	mc.RegisterCounter("ofelia_cron_jobs_completed_total", "Total job dispatches that ended, including skipped ones")
@@ -354,18 +362,6 @@ func (mc *Collector) InitDefaultMetrics() {
 	// Set initial values
 	mc.SetGauge("ofelia_up", 1)
 	mc.SetGauge("ofelia_jobs_running", 0)
-}
-
-// RegisterRetryMetrics registers the metrics that RecordJobRetry feeds. They
-// are not among the default metrics, because core.Scheduler retries no job: the
-// middleware chain records a failure on the execution instead of returning it,
-// so the retry executor never sees one.
-func (mc *Collector) RegisterRetryMetrics() {
-	mc.RegisterCounter("ofelia_job_retries_total", "Total job retry attempts")
-	mc.RegisterCounter("ofelia_job_retry_success_total", "Total successful job retries")
-	mc.RegisterCounter("ofelia_job_retry_failed_total", "Total failed job retries")
-	mc.RegisterHistogram("ofelia_job_retry_delay_seconds", "Retry delay in seconds",
-		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60})
 }
 
 // JobMetrics tracks the runs of jobs that no core.Scheduler runs. A Collector
