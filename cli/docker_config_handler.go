@@ -600,20 +600,13 @@ func (c *DockerHandler) processEventStream(
 				// Channel closed, reconnect
 				return true, backoff
 			}
-			if err != nil {
-				c.logger.Warn(fmt.Sprintf("Docker event stream error, reconnecting in %v: %v", backoff, err))
-				c.handleEventStreamError()
-			}
-			// Wait with backoff before reconnecting
-			select {
-			case <-c.ctx.Done():
-				return false, backoff
-			case <-time.After(backoff):
-			}
-			// Increase backoff for next failure (capped at maxBackoff)
-			return true, min(time.Duration(float64(backoff)*backoffFactor), maxBackoff)
+			return c.backoffAfterStreamError(err, backoff, maxBackoff, backoffFactor)
 		case _, ok := <-eventCh:
 			if !ok {
+				// The adapter buffers an error before it closes both channels.
+				if err := bufferedError(errCh); err != nil {
+					return c.backoffAfterStreamError(err, backoff, maxBackoff, backoffFactor)
+				}
 				// Channel closed, reconnect
 				return true, backoff
 			}
@@ -624,6 +617,36 @@ func (c *DockerHandler) processEventStream(
 			c.refreshContainerLabels()
 		}
 	}
+}
+
+// bufferedError returns the error waiting in errCh, or nil without blocking.
+func bufferedError(errCh <-chan error) error {
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
+}
+
+// backoffAfterStreamError handles an error of the event stream and waits for
+// backoff. Its results are those of processEventStream, with the backoff for
+// the next failure.
+func (c *DockerHandler) backoffAfterStreamError(
+	err error, backoff, maxBackoff time.Duration, backoffFactor float64,
+) (reconnect bool, newBackoff time.Duration) {
+	if err != nil {
+		c.logger.Warn(fmt.Sprintf("Docker event stream error, reconnecting in %v: %v", backoff, err))
+		c.handleEventStreamError()
+	}
+	// Wait with backoff before reconnecting
+	select {
+	case <-c.ctx.Done():
+		return false, backoff
+	case <-time.After(backoff):
+	}
+	// Increase backoff for next failure (capped at maxBackoff)
+	return true, min(time.Duration(float64(backoff)*backoffFactor), maxBackoff)
 }
 
 // watchEventsInitialBackoff is the reset value for the watchEvents reconnect backoff.
