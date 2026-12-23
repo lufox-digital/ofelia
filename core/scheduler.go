@@ -1643,6 +1643,8 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	jctx := NewContextWithContext(boundedCtx, w.s, w.j, e)
 
 	w.start(jctx)
+	recordEnd, returned := w.s.observeRun(e), false
+	defer func() { recordEnd(!returned) }()
 
 	// Execute with retry logic
 	err = w.s.retryExecutor.ExecuteWithRetry(w.j, jctx, func(c *Context) error {
@@ -1650,6 +1652,7 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	})
 
 	w.stop(jctx, err)
+	returned = true
 
 	if durableRun {
 		outcome = runOutcome(ctx, err, jctx.Execution)
@@ -1694,10 +1697,6 @@ func (w *jobWrapper) skipOverLimit(ctx context.Context, limit int) {
 func (w *jobWrapper) start(ctx *Context) {
 	ctx.Start()
 	ctx.Log("Started - " + ctx.Job.GetCommand())
-
-	// Record job started metric if available
-	// Note: Job start metrics could be recorded here when metricsRecorder is available
-	// Currently focusing on retry metrics (recorded elsewhere)
 }
 
 func (w *jobWrapper) stop(ctx *Context, err error) {

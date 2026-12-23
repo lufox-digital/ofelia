@@ -86,6 +86,11 @@ func NewSDKDockerProviderFromClient(client ports.DockerClient, logger *slog.Logg
 	}
 }
 
+// SetMetricsRecorder sets the recorder of a provider that is not in use yet.
+func (p *SDKDockerProvider) SetMetricsRecorder(recorder MetricsRecorder) {
+	p.metricsRecorder = recorder
+}
+
 // CreateContainer creates a new container.
 func (p *SDKDockerProvider) CreateContainer(ctx context.Context, config *domain.ContainerConfig, name string) (string, error) {
 	p.recordOperation("create_container")
@@ -180,6 +185,10 @@ func (p *SDKDockerProvider) ListContainers(ctx context.Context, opts domain.List
 // WaitContainer waits for a container to exit.
 func (p *SDKDockerProvider) WaitContainer(ctx context.Context, containerID string) (int64, error) {
 	p.recordOperation("wait_container")
+	if p.metricsRecorder != nil {
+		start := time.Now()
+		defer func() { p.metricsRecorder.RecordContainerWaitDuration(time.Since(start).Seconds()) }()
+	}
 
 	respCh, errCh := p.client.Containers().Wait(ctx, containerID)
 
@@ -232,6 +241,7 @@ func (p *SDKDockerProvider) handleWaitRespCh(containerID string, errCh <-chan er
 		default:
 		}
 		// respCh closed without response, unexpected
+		p.recordError("wait_container")
 		return -1, WrapContainerError("wait", containerID, ErrResponseChannelClosed)
 	}
 	if resp.Error != nil && resp.Error.Message != "" {
@@ -449,6 +459,7 @@ func (p *SDKDockerProvider) FindNetworkByName(ctx context.Context, networkName s
 
 // SubscribeEvents subscribes to Docker events.
 func (p *SDKDockerProvider) SubscribeEvents(ctx context.Context, filter domain.EventFilter) (<-chan domain.Event, <-chan error) {
+	p.recordOperation("subscribe_events")
 	return p.client.Events().Subscribe(ctx, filter)
 }
 
