@@ -359,7 +359,7 @@ method, `500` internal failure. Login attempts are rate limited per client IP.
 A `400` from `POST /api/jobs/create` or `POST /api/jobs/update` that is about
 one field of the request carries an `X-Error-Field` header naming it, `name`
 or `schedule`, and a message about that field, for example
-`invalid schedule: expected 5 to 7 fields, found 2: [every tuesday]` or
+`invalid schedule: "every tuesday": found 2 fields, expected 5 through 7 (and 2 more)` or
 `a job with this name already exists`. An unparsable schedule answers `400` on
 update as well.
 

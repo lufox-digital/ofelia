@@ -387,7 +387,7 @@ All file paths are sanitized to prevent:
 - Email addresses validated before sending
 
 ### Webhook Security
-- Secrets never appear in `/api/config`; a preset URL is shown without its user info and query
+- Webhook secrets never appear in `/api/config`; a preset URL is shown without its user info and query, but a token in its path stays visible
 - Input escaped before JSON encoding
 - Host allow-list (`webhook-allowed-hosts`) and a timeout per request
 

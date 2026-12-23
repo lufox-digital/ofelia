@@ -40,12 +40,16 @@ docker logs -t ofelia
 # Validate config file
 ofelia validate --config=/etc/ofelia/config.ini
 
-# Test specific job
-ofelia test --config=/etc/ofelia/config.ini --job=backup
+# Check the config, the schedules, the Docker connection and the job-run images
+# (no Docker checks if the file has only job-compose or job-local jobs)
+ofelia doctor --config=/etc/ofelia/config.ini
 
-# Dry run
-ofelia daemon --config=/etc/ofelia/config.ini --dry-run
+# Show the file with defaults applied, without daemon flags, OFELIA_* variables and labels
+ofelia config --config=/etc/ofelia/config.ini
 ```
+
+To start one job by hand, use the run button of the web UI or
+`POST /api/jobs/run` (see [API.md](API.md#run-a-job-now)).
 
 ## Docker Issues
 
