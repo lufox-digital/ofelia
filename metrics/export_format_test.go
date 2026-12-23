@@ -123,3 +123,16 @@ func TestRunDurationBucketsReachMaxRuntime(t *testing.T) {
 		assert.Contains(t, out, name+"_bucket{le=\"86400\"} 1\n")
 	}
 }
+
+// ofelia_jobs_total counts finished runs, whoever reports them.
+func TestJobMetrics_CountsFinishedRuns(t *testing.T) {
+	t.Parallel()
+	mc := NewCollector()
+	mc.InitDefaultMetrics()
+	jm := NewJobMetrics(mc)
+
+	jm.JobStarted("job")
+	assert.InDelta(t, 0, mc.metrics["ofelia_jobs_total"].Value, 0)
+	jm.JobCompleted("job", true)
+	assert.InDelta(t, 1, mc.metrics["ofelia_jobs_total"].Value, 0)
+}

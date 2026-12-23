@@ -391,7 +391,6 @@ func (jm *JobMetrics) JobStarted(jobID string) {
 	jm.startTime[jobID] = time.Now()
 	jm.mu.Unlock()
 
-	jm.collector.IncrementCounter("ofelia_jobs_total", 1)
 	jm.collector.adjustGauge("ofelia_jobs_running", 1)
 }
 
@@ -406,6 +405,7 @@ func (jm *JobMetrics) JobCompleted(jobID string, success bool) {
 	}
 	jm.mu.Unlock()
 
+	jm.collector.IncrementCounter("ofelia_jobs_total", 1)
 	if !success {
 		jm.collector.IncrementCounter("ofelia_jobs_failed_total", 1)
 	}
