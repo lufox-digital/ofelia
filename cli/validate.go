@@ -115,6 +115,7 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 	findings, _ := errors.AsType[config.ValidationErrors](config.NewConfigValidator(c).Validate())
 	applyConfigDefaults(c)
 	refused, failing := c.checkJobs()
+	loaded := !c.Global.EnableStrictValidation || len(findings) == 0
 
 	var groups []error
 	if rejected := c.rejectedComposeProjects(); len(rejected) > 0 {
@@ -125,14 +126,12 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 		groups = append(groups, fmt.Errorf("%w (the daemon leaves them out): %s", ErrJobDefinitionInvalid, jobReasons(refused)))
 	}
 	if len(failing) > 0 {
-		groups = append(groups, fmt.Errorf("%w (the daemon schedules them): %s", errEveryRunFails, jobReasons(failing)))
+		groups = append(groups, everyRunFails(failing, loaded))
 	}
 
-	if c.Global.EnableStrictValidation {
-		if len(findings) > 0 {
-			groups = append(groups, fmt.Errorf(
-				"configuration validation failed (enable-strict-validation is on, so the daemon does not load the file): %w", findings))
-		}
+	if !loaded {
+		groups = append(groups, fmt.Errorf(
+			"configuration validation failed (enable-strict-validation is on, so the daemon does not load the file): %w", findings))
 		return errors.Join(groups...)
 	}
 	var tolerated, enforced config.ValidationErrors
@@ -152,6 +151,15 @@ func (c *Config) validationErrors(logLevelStops bool) error {
 			"configuration validation failed (tolerated by the daemon while enable-strict-validation is off): %w", tolerated))
 	}
 	return errors.Join(groups...)
+}
+
+// everyRunFails returns the error for the failing jobs. loaded says whether the
+// daemon loads the file, and so schedules them.
+func everyRunFails(failing map[string]error, loaded bool) error {
+	if !loaded {
+		return fmt.Errorf("%w: %s", errEveryRunFails, jobReasons(failing))
+	}
+	return fmt.Errorf("%w (the daemon schedules them): %s", errEveryRunFails, jobReasons(failing))
 }
 
 // concernsJob reports whether f is an error in a setting of one of jobs.

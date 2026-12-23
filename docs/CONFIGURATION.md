@@ -1464,7 +1464,7 @@ says what the daemon does with the errors in it:
 | `compose projects rejected` | It schedules none of the jobs of these projects |
 | `jobs that cannot run` | It leaves these jobs out and runs the others |
 | `jobs of which every run fails` | It schedules the jobs, but refuses each run, or Docker does: a `job-compose` command with a shell operator such as `\|`, an image name that Docker does not accept, or a malformed `volume` of a `job-service-run` |
-| `configuration validation failed (enable-strict-validation is on, …)` | It loads nothing from the file |
+| `configuration validation failed (enable-strict-validation is on, …)` | It loads nothing from the file, and so schedules none of its jobs |
 | `configuration validation failed (the job does not run …)` | It leaves the job out, every run of the job fails, or it does not start |
 | `configuration validation failed (tolerated by the daemon …)` | It ignores the error and schedules the job; a run can still fail because of the error |
 

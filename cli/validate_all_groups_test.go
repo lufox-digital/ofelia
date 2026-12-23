@@ -181,6 +181,21 @@ func TestValidateExecute_JobsWhoseEveryRunFails(t *testing.T) {
 	}
 }
 
+// With strict validation the daemon does not load a file with a validation
+// error, so no line says that it schedules a job of the file.
+func TestValidateExecute_StrictValidationSchedulesNothing(t *testing.T) {
+	t.Parallel()
+	const dots = "[job-compose \"dots\"]\nschedule = @daily\nservice = db\ncommand = cat ../../x\n"
+	const scheduled = "the daemon schedules them"
+
+	err := validateText(t, strictOn+dots+pipedJob)
+	lineWith(t, err, "does not load the file")
+	assert.NotContains(t, lineWith(t, err, "every run"), scheduled)
+
+	err = validateText(t, strictOn+dots)
+	assert.Contains(t, lineWith(t, err, "every run"), scheduled, "no validation error: the daemon loads the file")
+}
+
 // These jobs run, so an error that only strict validation finds is tolerated,
 // and a job without one is not reported.
 func TestValidateExecute_JobsWhoseRunsCanSucceed(t *testing.T) {
