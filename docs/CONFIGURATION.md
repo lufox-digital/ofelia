@@ -1454,6 +1454,22 @@ ofelia doctor --config=/etc/ofelia/config.ini
 ofelia config --config=/etc/ofelia/config.ini
 ```
 
+`ofelia validate` reports all errors of the file in one run and exits with an error
+if there is one. Only a file that cannot be parsed ends with that error alone. Each line
+says what the daemon does with the errors in it:
+
+| Line starts with | What the daemon does |
+| --- | --- |
+| `invalid log level configuration` | It does not start |
+| `compose projects rejected` | It schedules none of the jobs of these projects |
+| `jobs that cannot run` | It leaves these jobs out and runs the others |
+| `configuration validation failed (enable-strict-validation is on, …)` | It loads nothing from the file |
+| `configuration validation failed (the job does not run, …)` | It leaves the job out, or does not start because a server it needs cannot start |
+| `configuration validation failed (tolerated by the daemon …)` | It ignores the error and runs the job |
+
+The command reads the file only. It does not know the flags and `OFELIA_*` variables that
+the daemon is started with, except `--state-file`.
+
 To start one job by hand, use the run button of the web UI or
 `POST /api/jobs/run` (see [API.md](API.md#run-a-job-now)).
 
