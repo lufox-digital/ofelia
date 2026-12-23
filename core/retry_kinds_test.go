@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ type attemptProvider struct {
 	createErr  error // returned after the daemon created the object
 	startErr   error
 	exit       int      // exit code of a failing attempt, 1 if zero
-	events     []string // the exitCode of each die event
+	events     []string // "die <exit code>" or "kill"
 	removeErr  error
 	connectErr error
 }
@@ -53,8 +54,12 @@ func (p *attemptProvider) exitCode() int {
 func (p *attemptProvider) SubscribeEvents(_ context.Context, f domain.EventFilter) (<-chan domain.Event, <-chan error) {
 	eventCh, errCh := make(chan domain.Event, len(p.events)), make(chan error, 1)
 	p.calls = append(p.calls, "events "+strings.Split(f.Filters["label"][0], "=")[0])
-	for _, code := range p.events {
-		eventCh <- domain.Event{Actor: domain.EventActor{Attributes: map[string]string{"exitCode": code}}}
+	for _, e := range p.events {
+		action, code, _ := strings.Cut(e, " ")
+		if !slices.Contains(f.Filters["event"], action) {
+			continue
+		}
+		eventCh <- domain.Event{Action: action, Actor: domain.EventActor{Attributes: map[string]string{"exitCode": code}}}
 	}
 	close(errCh)
 	close(eventCh)
@@ -203,7 +208,7 @@ func assertRuns(t *testing.T, counter string, want int) {
 func TestRetries_ComposeJob(t *testing.T) {
 	script, counter := countingScript(t)
 	installFakeDocker(t, script)
-	p := &attemptProvider{events: []string{"1"}}
+	p := &attemptProvider{events: []string{"die 1"}}
 	j := newComposeCancelJob(p)
 	j.BareJob = retryingBareJob()
 	e := runToEnd(t, j)
@@ -216,7 +221,11 @@ func TestRetries_ComposeJob(t *testing.T) {
 // The exit code of the CLI does not tell a failed command from a lost
 // connection. Only the event of the container's end does.
 func TestRetries_ComposeRunNeedsTheEndOfTheContainer(t *testing.T) {
-	for name, events := range map[string][]string{"no event": nil, "exit code 0": {"0"}, "unreadable exit code": {""}} {
+	for name, events := range map[string][]string{
+		"no event": nil, "exit code 0": {"die 0"}, "unreadable exit code": {"die"},
+		// The cleanup after a lost connection, or a person, stopped it.
+		"stopped": {"kill", "die 143"}, "killed after the grace period": {"kill", "kill", "die 137"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			script, counter := countingScript(t)
 			installFakeDocker(t, script)

@@ -32,7 +32,7 @@ func (s *Scheduler) observeRun(e *Execution) func(panicked bool) {
 	recorder, ok := s.metricsRecorder.(JobRunRecorder)
 	s.mu.RUnlock()
 	if !ok {
-		return func(bool) {}
+		return func(bool) {} // without metrics there is nothing to record
 	}
 	recorder.RecordRunStart()
 	start := time.Now()
