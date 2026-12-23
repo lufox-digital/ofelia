@@ -8,6 +8,20 @@
 
 The metrics package provides a thread-safe, Prometheus-compatible metrics collection system for monitoring Ofelia's job execution, Docker operations, and HTTP API performance. It implements counters, gauges, and histograms with automatic initialization of default metrics.
 
+## Enabling the Endpoint
+
+The daemon records and serves metrics only when they are switched on. They need the web server:
+
+```ini
+[global]
+enable-web = true
+enable-metrics = true
+```
+
+The flag is `--enable-metrics`, the environment variable `OFELIA_ENABLE_METRICS`. A change needs a restart, and container labels cannot set it. Without `enable-web` the setting has no effect and the daemon logs a warning.
+
+`GET /metrics` answers on `web-address` (default `:8081`). **It is readable without a login**, like `/health`, also with `web-auth-enabled`: everyone who can reach the address can read it. The metrics are totals of the whole daemon, so they contain no job names, commands, container names or other configuration values. Requests count toward the rate limit of 100 per minute and client IP.
+
 ## Key Types
 
 ### Collector
@@ -55,7 +69,7 @@ ObserveHistogram(name string, value float64)
 
 ### JobMetrics
 
-Tracks job execution lifecycle metrics with automatic duration calculation.
+Tracks the runs of jobs that no `core.Scheduler` runs, with automatic duration calculation. The daemon does not use it: the scheduler reports its runs to the collector itself, and using `JobMetrics` on the same collector would count them twice.
 
 ```go
 type JobMetrics struct {
@@ -75,49 +89,68 @@ jm.JobCompleted("backup-001", success)
 
 ## Default Metrics
 
-The collector automatically initializes these Prometheus metrics:
+`InitDefaultMetrics` registers these metrics, and the daemon serves exactly them. The counters start at zero when the daemon starts.
 
 ### Job Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
-| `ofelia_jobs_total` | Counter | Total jobs executed |
-| `ofelia_jobs_failed_total` | Counter | Total failed jobs |
+| `ofelia_jobs_total` | Counter | Finished job runs, without skipped ones |
+| `ofelia_jobs_failed_total` | Counter | Failed job runs, panics included |
 | `ofelia_jobs_running` | Gauge | Currently running jobs |
-| `ofelia_job_duration_seconds` | Histogram | Job execution duration |
+| `ofelia_job_duration_seconds` | Histogram | Duration of a finished job run; the bucket bounds reach from 0.1 seconds to 24 hours, the default `max-runtime` |
+
+A run that a reload cancels, because its job was changed or removed, counts as failed.
+
+### Dispatch Metrics
+
+go-cron dispatches a job when it is due or triggered. Not every dispatch becomes a run: the job limit, `no-overlap` or a run that is still stopping can skip it.
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ofelia_cron_jobs_started_total` | Counter | Dispatches, including ones that were then skipped |
+| `ofelia_cron_jobs_completed_total` | Counter | Dispatches that ended, including skipped ones |
+| `ofelia_cron_jobs_panicked_total` | Counter | Job runs that panicked |
+| `ofelia_cron_jobs_scheduled_total` | Counter | Times the schedule of a job was evaluated: at the start of the scheduler, when a job is registered, and after each due time. Jobs without a next run, such as `@triggered`, count at the start and at registration too |
+
+### Workflow Metrics
+
+Fed by jobs with dependencies (`depends-on`, `on-success`, `on-failure`).
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ofelia_workflow_completions_total` | Counter | Ended workflows, including ones a shutdown canceled |
+| `ofelia_workflow_job_results_total` | Counter | Results of the jobs in these workflows |
 
 ### Docker Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
 | `ofelia_docker_operations_total` | Counter | Docker API operations |
-| `ofelia_docker_errors_total` | Counter | Docker API errors |
+| `ofelia_docker_errors_total` | Counter | Failed Docker API operations and event stream errors |
+
+Compose jobs run the `docker compose` command, whose own calls are not counted.
 
 ### Container Monitoring Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
 | `ofelia_container_monitor_events_total` | Counter | Container events received |
 | `ofelia_container_monitor_fallbacks_total` | Counter | Fallbacks to polling |
-| `ofelia_container_monitor_method` | Gauge | Monitoring method (1=events, 0=polling) |
-| `ofelia_container_wait_duration_seconds` | Histogram | Container wait duration |
-
-### Retry Metrics
-| Metric | Type | Description |
-|--------|------|-------------|
-| `ofelia_job_retries_total` | Counter | Total retry attempts |
-| `ofelia_job_retry_success_total` | Counter | Successful retries |
-| `ofelia_job_retry_failed_total` | Counter | Failed retries |
-| `ofelia_job_retry_delay_seconds` | Histogram | Retry delay distribution |
+| `ofelia_container_monitor_method` | Gauge | 1 while Docker events report container changes; 0 with polling, without detection, and after an event stream error until the next event arrives |
+| `ofelia_container_wait_duration_seconds` | Histogram | Time spent waiting for the container of a `job-run` to exit, with the same bucket bounds as the job duration |
 
 ### HTTP Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
-| `ofelia_http_requests_total` | Counter | Total HTTP requests |
+| `ofelia_http_requests_total` | Counter | Answered requests to the web server, including scrapes and requests answered with 401 or 429 |
 | `ofelia_http_request_duration_seconds` | Histogram | HTTP request duration |
 
 ### System Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
-| `ofelia_up` | Gauge | Service status (1=up, 0=down) |
-| `ofelia_restarts_total` | Counter | Service restarts |
+| `ofelia_up` | Gauge | 1 while the daemon answers |
+
+### Not Served by the Daemon
+
+`RegisterRetryMetrics` registers `ofelia_job_retries_total`, `ofelia_job_retry_success_total`, `ofelia_job_retry_failed_total` and `ofelia_job_retry_delay_seconds` for programs that call `RecordJobRetry`. The daemon retries no job, so it does not register them.
 
 ## Usage Examples
 
@@ -213,6 +246,9 @@ collector.RecordContainerWaitDuration(seconds)
 ### Retry Tracking
 
 ```go
+// Register the retry metrics, which are not among the default metrics
+collector.RegisterRetryMetrics()
+
 // Record retry attempt
 collector.RecordJobRetry(
     jobName,
@@ -224,14 +260,13 @@ collector.RecordJobRetry(
 ## Integration Points
 
 ### Core Integration
-- **[Scheduler](../../core/scheduler.go)**: Job execution metrics
-- **[ResilientJob](../../core/resilience.go)**: Retry and circuit breaker metrics
-- **[Docker Client](../../core/docker_client.go)**: Docker operation metrics
-- **[Container Monitor](../../core/container_monitor.go)**: Container event metrics
+- **[Scheduler](../../core/scheduler.go)**: Dispatch and workflow metrics
+- **[Job runs](../../core/run_metrics.go)**: Job run metrics
+- **[Docker Provider](../../core/docker_sdk_provider.go)**: Docker operation and container wait metrics
+- **[Docker Handler](../../cli/docker_config_handler.go)**: Container monitoring metrics
 
 ### Web Integration
-- **[Server](../../web/server.go)**: HTTP metrics and `/metrics` endpoint
-- **[Middleware](../../web/middleware.go)**: Request duration tracking
+- **[Server](../../web/server.go)**: `RegisterMetricsEndpoint` serves `/metrics` and records the HTTP metrics
 
 ## Prometheus Configuration
 
@@ -241,7 +276,7 @@ To scrape metrics from Ofelia:
 scrape_configs:
   - job_name: 'ofelia'
     static_configs:
-      - targets: ['localhost:8080']
+      - targets: ['localhost:8081']
     metrics_path: '/metrics'
     scrape_interval: 15s
 ```
@@ -263,7 +298,7 @@ scrape_configs:
       "title": "Job Duration (p95)",
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, ofelia_job_duration_seconds_bucket)"
+          "expr": "histogram_quantile(0.95, rate(ofelia_job_duration_seconds_bucket[1h]))"
         }
       ]
     },
@@ -299,8 +334,8 @@ All metric operations are thread-safe using `sync.RWMutex`:
 # Run metrics tests
 go test ./metrics -v
 
-# Check metric export format
-curl http://localhost:8080/metrics
+# Check the endpoint of a daemon started with --enable-web --enable-metrics
+curl http://localhost:8081/metrics
 ```
 
 ## Related Documentation

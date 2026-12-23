@@ -19,6 +19,7 @@ import (
 
 	"github.com/netresearch/ofelia/core"
 	"github.com/netresearch/ofelia/core/persist"
+	"github.com/netresearch/ofelia/metrics"
 )
 
 // Server is the HTTP front end of a running scheduler: the JSON API under
@@ -62,6 +63,10 @@ type Server struct {
 	nameReleased func(name string, disabled bool)
 	// ln is the listener Listen bound; Start serves on it.
 	ln net.Listener
+	// health is set by RegisterHealthEndpoints, metrics by
+	// RegisterMetricsEndpoint; each is nil until then.
+	health  *HealthChecker
+	metrics *metrics.Collector
 }
 
 // JobBuilder turns the definition of a job created or updated through the
@@ -340,7 +345,7 @@ func NewServerWithAuth(addr string, s *core.Scheduler, cfg any, _ core.DockerPro
 // authentication is enabled.
 //
 // The table is the single source of truth for both registration sites
-// (NewServerWithAuth and RegisterHealthEndpoints) and for
+// (NewServerWithAuth and rebuildHandler) and for
 // TestRouteAuthExpectations, which replays every entry against the real
 // middleware chain. Adding a route means declaring its auth expectation here.
 type route struct {
@@ -356,7 +361,7 @@ type route struct {
 // public must match what authMiddleware actually exempts: the path is either in
 // its allowlist or outside the /api/ prefix.
 func (s *Server) routes(hc *HealthChecker, ui http.Handler) []route {
-	rs := make([]route, 0, 17)
+	rs := make([]route, 0, 18)
 
 	if s.authConfig != nil && s.authConfig.Enabled {
 		loginHandler := NewSecureLoginHandler(s.authConfig, s.tokenManager, s.loginLimiter, s.trustedProxies...)
@@ -393,6 +398,11 @@ func (s *Server) routes(hc *HealthChecker, ui http.Handler) []route {
 			route{"/ready", hc.ReadinessHandler(), true},
 			route{"/live", hc.LivenessHandler(), true},
 		)
+	}
+
+	if s.metrics != nil {
+		// Public like /health, so a scraper needs no login.
+		rs = append(rs, route{"/metrics", s.metrics.Handler(), true})
 	}
 
 	if ui != nil {
@@ -486,6 +496,24 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // server is serving. It does nothing if the Server was not constructed
 // successfully.
 func (s *Server) RegisterHealthEndpoints(hc *HealthChecker) {
+	s.health = hc
+	s.rebuildHandler()
+}
+
+// RegisterMetricsEndpoint adds GET /metrics, which serves what mc collected,
+// and records every request of the server in mc. The endpoint is exempt from
+// authentication but counted by the rate limiter, like /health. Without this
+// call there is no such endpoint and nothing is recorded.
+//
+// Call it before Start, for the same reason as RegisterHealthEndpoints.
+func (s *Server) RegisterMetricsEndpoint(mc *metrics.Collector) {
+	s.metrics = mc
+	s.rebuildHandler()
+}
+
+// rebuildHandler installs a new route table and middleware chain, with a fresh
+// rate limiter, on the http.Server.
+func (s *Server) rebuildHandler() {
 	if s.srv == nil || s.srv.Handler == nil {
 		return
 	}
@@ -496,7 +524,7 @@ func (s *Server) RegisterHealthEndpoints(hc *HealthChecker) {
 	if err != nil {
 		ui = nil
 	}
-	mux := s.newMux(hc, ui)
+	mux := s.newMux(s.health, ui)
 
 	if s.rl != nil {
 		s.rl.close()
@@ -510,8 +538,9 @@ func (s *Server) RegisterHealthEndpoints(hc *HealthChecker) {
 // compression innermost, then security headers, then auth when enabled,
 // with the rate limiter outermost so a request rejected with 401 has
 // still been counted (#804). Single source for both construction sites
-// (NewServerWithAuth and RegisterHealthEndpoints) so the chain cannot
-// drift between them.
+// (NewServerWithAuth and rebuildHandler) so the chain cannot drift between
+// them. The request metrics, when enabled, go outside everything else, so a
+// request answered with 401 or 429 is counted too.
 func (s *Server) wrapMiddleware(mux http.Handler) http.Handler {
 	handler := compressMiddleware(mux)
 	handler = securityHeaders(handler)
@@ -538,6 +567,9 @@ func (s *Server) wrapMiddleware(mux http.Handler) http.Handler {
 	// and stay exempt, because isOrchestratorProbePath returns early in
 	// the limiter itself and does so from either position. See #804.
 	handler = s.rl.middleware(handler)
+	if s.metrics != nil {
+		handler = metrics.HTTPMetrics(s.metrics)(handler)
+	}
 	return handler
 }
 

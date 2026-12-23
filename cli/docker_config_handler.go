@@ -73,6 +73,8 @@ type DockerHandler struct {
 
 	wg sync.WaitGroup // tracks background goroutines for clean shutdown
 
+	metrics core.MetricsRecorder // nil when metrics are off
+
 	includeStopped bool // When true, ListContainers uses All: true so stopped containers are included
 }
 
@@ -153,6 +155,10 @@ func NewDockerHandler(
 		startupRetryInterval: cfg.StartupRetryInterval,
 	}
 
+	if cfg, ok := notifier.(*Config); ok {
+		c.metrics = cfg.metricsRecorder
+	}
+
 	var err error
 	if provider == nil {
 		// buildSDKProvider already runs pingWithRetry on the freshly-built
@@ -187,6 +193,7 @@ func NewDockerHandler(
 	}
 
 	// Start container detection
+	c.recordMonitorMethod(c.useEvents)
 	if c.useEvents {
 		c.wg.Go(func() {
 			c.watchEvents()
@@ -219,6 +226,9 @@ func (c *DockerHandler) buildSDKProvider() (core.DockerProvider, error) {
 	provider, err := newSDKDockerProvider()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SDK Docker provider: %w", err)
+	}
+	if p, ok := provider.(interface{ SetMetricsRecorder(core.MetricsRecorder) }); ok && c.metrics != nil {
+		p.SetMetricsRecorder(c.metrics)
 	}
 
 	// Verify connection; each attempt is bounded by dockerStartupPingTimeout
@@ -350,6 +360,9 @@ func (c *DockerHandler) startFallbackPolling() {
 	fallbackCtx, fallbackCancel := context.WithCancel(c.ctx)
 	c.fallbackCancel = fallbackCancel
 	c.mu.Unlock()
+	if c.metrics != nil {
+		c.metrics.RecordContainerMonitorFallback()
+	}
 
 	c.logger.Warn(fmt.Sprintf("Starting fallback container polling at %v interval due to event stream failure", c.pollingFallback))
 
@@ -464,14 +477,32 @@ func extractOfeliaLabels(labels map[string]string) map[string]string {
 	return result
 }
 
+// recordMonitorMethod records whether Docker events report container changes.
+func (c *DockerHandler) recordMonitorMethod(usingEvents bool) {
+	if c.metrics != nil {
+		c.metrics.RecordContainerMonitorMethod(usingEvents)
+	}
+}
+
+// recordEvent counts a container event.
+func (c *DockerHandler) recordEvent() {
+	if c.metrics != nil {
+		c.metrics.RecordContainerEvent()
+	}
+}
+
 // handleEventStreamError marks the event stream as failed and starts fallback polling if configured.
 func (c *DockerHandler) handleEventStreamError() {
+	if c.metrics != nil {
+		c.metrics.RecordDockerError("subscribe_events")
+	}
 	c.mu.Lock()
 	if c.eventsFailed {
 		c.mu.Unlock()
 		return
 	}
 	c.eventsFailed = true
+	c.recordMonitorMethod(false)
 
 	// Start fallback polling if configured and not already running
 	if c.pollingFallback > 0 && !c.fallbackPollingActive {
@@ -492,6 +523,7 @@ func (c *DockerHandler) handleEventStreamError() {
 func (c *DockerHandler) clearEventStreamError() {
 	c.mu.Lock()
 	c.eventsFailed = false
+	c.recordMonitorMethod(true)
 	// Stop fallback polling if it's running - events have recovered
 	if c.fallbackCancel != nil {
 		c.fallbackCancel()
@@ -568,29 +600,53 @@ func (c *DockerHandler) processEventStream(
 				// Channel closed, reconnect
 				return true, backoff
 			}
-			if err != nil {
-				c.logger.Warn(fmt.Sprintf("Docker event stream error, reconnecting in %v: %v", backoff, err))
-				c.handleEventStreamError()
-			}
-			// Wait with backoff before reconnecting
-			select {
-			case <-c.ctx.Done():
-				return false, backoff
-			case <-time.After(backoff):
-			}
-			// Increase backoff for next failure (capped at maxBackoff)
-			return true, min(time.Duration(float64(backoff)*backoffFactor), maxBackoff)
+			return c.backoffAfterStreamError(err, backoff, maxBackoff, backoffFactor)
 		case _, ok := <-eventCh:
 			if !ok {
+				// The adapter buffers an error before it closes both channels.
+				if err := bufferedError(errCh); err != nil {
+					return c.backoffAfterStreamError(err, backoff, maxBackoff, backoffFactor)
+				}
 				// Channel closed, reconnect
 				return true, backoff
 			}
+			c.recordEvent()
 			// Success - reset backoff and keep processing on the same subscription.
 			backoff = watchEventsInitialBackoff
 			c.clearEventStreamError()
 			c.refreshContainerLabels()
 		}
 	}
+}
+
+// bufferedError returns the error waiting in errCh, or nil without blocking.
+func bufferedError(errCh <-chan error) error {
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
+}
+
+// backoffAfterStreamError handles an error of the event stream and waits for
+// backoff. Its results are those of processEventStream, with the backoff for
+// the next failure.
+func (c *DockerHandler) backoffAfterStreamError(
+	err error, backoff, maxBackoff time.Duration, backoffFactor float64,
+) (reconnect bool, newBackoff time.Duration) {
+	if err != nil {
+		c.logger.Warn(fmt.Sprintf("Docker event stream error, reconnecting in %v: %v", backoff, err))
+		c.handleEventStreamError()
+	}
+	// Wait with backoff before reconnecting
+	select {
+	case <-c.ctx.Done():
+		return false, backoff
+	case <-time.After(backoff):
+	}
+	// Increase backoff for next failure (capped at maxBackoff)
+	return true, min(time.Duration(float64(backoff)*backoffFactor), maxBackoff)
 }
 
 // watchEventsInitialBackoff is the reset value for the watchEvents reconnect backoff.

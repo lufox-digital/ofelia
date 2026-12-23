@@ -17,8 +17,11 @@ func TestRecordJobStart_CounterAndGauge(t *testing.T) {
 
 	// Record multiple job starts
 	mc.RecordJobStart("job-a")
+	mc.RecordRunStart()
 	mc.RecordJobStart("job-b")
+	mc.RecordRunStart()
 	mc.RecordJobStart("job-c")
+	mc.RecordRunStart()
 
 	// Counter should be incremented 3 times
 	assert.InDelta(t, float64(3), mc.metrics["ofelia_cron_jobs_started_total"].Value, 0,
@@ -37,12 +40,15 @@ func TestRecordJobComplete_AllFields(t *testing.T) {
 
 	// Start two jobs
 	mc.RecordJobStart("job-1")
+	mc.RecordRunStart()
 	mc.RecordJobStart("job-2")
+	mc.RecordRunStart()
 
 	assert.InDelta(t, float64(2), mc.getGaugeValue("ofelia_jobs_running"), 0)
 
 	// Complete first job (no panic)
 	mc.RecordJobComplete("job-1", 2.5, false)
+	mc.RecordRunEnd(2.5, false, false)
 
 	// Verify counter
 	assert.InDelta(t, float64(1), mc.metrics["ofelia_cron_jobs_completed_total"].Value, 0)
@@ -59,7 +65,8 @@ func TestRecordJobComplete_AllFields(t *testing.T) {
 	assert.InDelta(t, float64(0), mc.metrics["ofelia_cron_jobs_panicked_total"].Value, 0)
 
 	// Complete second job with panic
-	mc.RecordJobComplete("job-2", 0.1, true)
+	mc.RecordJobComplete("job-2", 0.1, false)
+	mc.RecordRunEnd(0.1, true, true)
 
 	assert.InDelta(t, float64(2), mc.metrics["ofelia_cron_jobs_completed_total"].Value, 0)
 	assert.InDelta(t, float64(1), mc.metrics["ofelia_cron_jobs_panicked_total"].Value, 0)
@@ -93,12 +100,15 @@ func TestRecordJobStart_GaugeNeverNegative(t *testing.T) {
 
 	// Start and complete a job
 	mc.RecordJobStart("job-1")
+	mc.RecordRunStart()
 	mc.RecordJobComplete("job-1", 1.0, false)
+	mc.RecordRunEnd(1.0, false, false)
 
 	assert.InDelta(t, float64(0), mc.getGaugeValue("ofelia_jobs_running"), 0)
 
 	// Complete again without start (shouldn't happen normally, but test gauge behavior)
 	mc.RecordJobComplete("job-1", 1.0, false)
+	mc.RecordRunEnd(1.0, false, false)
 
 	// Gauge goes negative in this implementation (no clamping)
 	assert.InDelta(t, float64(-1), mc.getGaugeValue("ofelia_jobs_running"), 0,
@@ -112,7 +122,9 @@ func TestRecordJobComplete_ZeroDuration(t *testing.T) {
 	mc.InitDefaultMetrics()
 
 	mc.RecordJobStart("instant-job")
+	mc.RecordRunStart()
 	mc.RecordJobComplete("instant-job", 0.0, false)
+	mc.RecordRunEnd(0.0, false, false)
 
 	hist := mc.metrics["ofelia_job_duration_seconds"].Histogram
 	assert.Equal(t, int64(1), hist.Count)
@@ -126,7 +138,9 @@ func TestRecordJobComplete_LargeDuration(t *testing.T) {
 	mc.InitDefaultMetrics()
 
 	mc.RecordJobStart("long-job")
+	mc.RecordRunStart()
 	mc.RecordJobComplete("long-job", 86400.0, false) // 24 hours
+	mc.RecordRunEnd(86400.0, false, false)
 
 	hist := mc.metrics["ofelia_job_duration_seconds"].Histogram
 	assert.Equal(t, int64(1), hist.Count)
@@ -169,10 +183,12 @@ func TestFullJobLifecycle_MetricsIntegrity(t *testing.T) {
 		jobName := "lifecycle-job"
 		mc.RecordJobScheduled(jobName)
 		mc.RecordJobStart(jobName)
+		mc.RecordRunStart()
 
 		duration := float64(i+1) * 0.5 // 0.5, 1.0, 1.5, 2.0, 2.5
 		panicked := i == 4             // last one panics
-		mc.RecordJobComplete(jobName, duration, panicked)
+		mc.RecordJobComplete(jobName, duration, false)
+		mc.RecordRunEnd(duration, panicked, panicked)
 	}
 
 	assert.InDelta(t, float64(5), mc.metrics["ofelia_cron_jobs_scheduled_total"].Value, 0)

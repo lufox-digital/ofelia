@@ -1,0 +1,1 @@
+- An error that ends the Docker event stream is always handled: it could be missed when the stream closed at the same moment, and Ofelia then reconnected without a wait, a log line or the fallback polling ([#1065](https://github.com/lufox-digital/ofelia/pull/1065))

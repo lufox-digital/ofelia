@@ -36,7 +36,7 @@ sequenceDiagram
     
     Sched->>Ctx: Create execution context
     Ctx->>Log: Log job start
-    Ctx->>Metrics: Record job_started
+    Sched->>Metrics: Record run start (enable-metrics)
     
     Ctx->>MW: Execute pre-middleware
     MW->>MW: Overlap check
@@ -83,8 +83,7 @@ sequenceDiagram
     end
     
     MW-->>Ctx: Execution complete
-    Ctx->>Metrics: Record job_duration
-    Ctx->>Metrics: Record job_result
+    Sched->>Metrics: Record run duration and result (enable-metrics)
     Ctx->>Log: Log job completion
     Ctx->>Sched: Store execution history
     Sched-->>Cron: Ready for next trigger

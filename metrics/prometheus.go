@@ -5,7 +5,9 @@ package metrics
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,10 @@ const (
 	// literals.
 	MetricTypeGauge = "gauge"
 )
+
+// runDurationBuckets reach the default max-runtime of 24 hours: a quantile
+// cannot be larger than the highest bound.
+var runDurationBuckets = []float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 86400}
 
 // Collector handles Prometheus-style metrics
 type Collector struct {
@@ -163,6 +169,30 @@ func (mc *Collector) RecordJobRetry(jobName string, attempt int, success bool) {
 	mc.ObserveHistogram("ofelia_job_retry_delay_seconds", delaySeconds)
 }
 
+// RecordRunStart records that a job run is in progress.
+func (mc *Collector) RecordRunStart() {
+	mc.adjustGauge("ofelia_jobs_running", 1)
+}
+
+// RecordRunEnd records a job run that ended. A run that panicked also failed.
+func (mc *Collector) RecordRunEnd(durationSeconds float64, failed, panicked bool) {
+	mc.adjustGauge("ofelia_jobs_running", -1)
+	mc.IncrementCounter("ofelia_jobs_total", 1)
+	mc.ObserveHistogram("ofelia_job_duration_seconds", durationSeconds)
+	if failed {
+		mc.IncrementCounter("ofelia_jobs_failed_total", 1)
+	}
+	if panicked {
+		mc.IncrementCounter("ofelia_cron_jobs_panicked_total", 1)
+	}
+}
+
+// RecordRunSkipped records that a run in progress was skipped by a middleware.
+// The job did not execute, so nothing but the running gauge changes.
+func (mc *Collector) RecordRunSkipped() {
+	mc.adjustGauge("ofelia_jobs_running", -1)
+}
+
 // RecordContainerEvent records a container event received
 func (mc *Collector) RecordContainerEvent() {
 	mc.IncrementCounter("ofelia_container_monitor_events_total", 1)
@@ -197,22 +227,22 @@ func (mc *Collector) RecordDockerError(operation string) {
 	mc.IncrementCounter("ofelia_docker_errors_total", 1)
 }
 
-// RecordJobStart records a job starting (from go-cron ObservabilityHooks)
+// RecordJobStart records that go-cron dispatched a job (from go-cron
+// ObservabilityHooks). A dispatch the scheduler then skips counts too;
+// RecordRunStart counts the runs.
 func (mc *Collector) RecordJobStart(jobName string) {
 	mc.IncrementCounter("ofelia_cron_jobs_started_total", 1)
-	mc.adjustGauge("ofelia_jobs_running", 1)
 }
 
-// RecordJobComplete records a job completing (from go-cron ObservabilityHooks)
+// RecordJobComplete records that a dispatch ended (from go-cron
+// ObservabilityHooks). RecordRunEnd records the duration and the outcome of
+// the run.
 func (mc *Collector) RecordJobComplete(jobName string, durationSeconds float64, panicked bool) {
 	mc.IncrementCounter("ofelia_cron_jobs_completed_total", 1)
-	mc.ObserveHistogram("ofelia_job_duration_seconds", durationSeconds)
 
 	if panicked {
 		mc.IncrementCounter("ofelia_cron_jobs_panicked_total", 1)
 	}
-
-	mc.adjustGauge("ofelia_jobs_running", -1)
 }
 
 // RecordJobScheduled records when a job's next run is scheduled (from go-cron ObservabilityHooks)
@@ -232,14 +262,16 @@ func (mc *Collector) RecordWorkflowJobResult(jobName, result string) {
 	mc.IncrementCounter("ofelia_workflow_job_results_total", 1)
 }
 
-// Export formats metrics in Prometheus text format
+// Export formats metrics in Prometheus text format, sorted by name. The format
+// requires the buckets of a histogram in increasing order.
 func (mc *Collector) Export() string {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
 
 	var output strings.Builder
 
-	for _, metric := range mc.metrics {
+	for _, name := range slices.Sorted(maps.Keys(mc.metrics)) {
+		metric := mc.metrics[name]
 		// Add HELP and TYPE comments
 		fmt.Fprintf(&output, "# HELP %s %s\n", metric.Name, metric.Help)
 		fmt.Fprintf(&output, "# TYPE %s %s\n", metric.Name, metric.Type)
@@ -251,8 +283,8 @@ func (mc *Collector) Export() string {
 		case "histogram":
 			if metric.Histogram != nil {
 				// Export histogram buckets
-				for bucket, count := range metric.Histogram.Bucket {
-					fmt.Fprintf(&output, "%s_bucket{le=\"%g\"} %d\n", metric.Name, bucket, count)
+				for _, bucket := range slices.Sorted(maps.Keys(metric.Histogram.Bucket)) {
+					fmt.Fprintf(&output, "%s_bucket{le=\"%g\"} %d\n", metric.Name, bucket, metric.Histogram.Bucket[bucket])
 				}
 				fmt.Fprintf(&output, "%s_bucket{le=\"+Inf\"} %d\n", metric.Name, metric.Histogram.Count)
 				fmt.Fprintf(&output, "%s_count %d\n", metric.Name, metric.Histogram.Count)
@@ -276,25 +308,24 @@ func (mc *Collector) Handler() http.HandlerFunc {
 }
 
 // InitDefaultMetrics registers the metrics ofelia exports out of the box —
-// job execution, service state, HTTP, Docker API, container monitoring, retry,
-// cron and workflow — then seeds ofelia_up to 1 and ofelia_jobs_running to 0.
+// job execution, service state, HTTP, Docker API, container monitoring, cron
+// and workflow — then seeds ofelia_up to 1 and ofelia_jobs_running to 0.
 // Call it once, directly after NewCollector: registration replaces any metric
 // already held under the same name, so a second call discards every counter,
 // gauge and histogram value collected so far.
 func (mc *Collector) InitDefaultMetrics() {
 	// Job metrics
-	mc.RegisterCounter("ofelia_jobs_total", "Total number of jobs executed")
-	mc.RegisterCounter("ofelia_jobs_failed_total", "Total number of failed jobs")
+	mc.RegisterCounter("ofelia_jobs_total", "Total number of finished job runs, without skipped ones")
+	mc.RegisterCounter("ofelia_jobs_failed_total", "Total number of failed job runs")
 	mc.RegisterGauge("ofelia_jobs_running", "Number of currently running jobs")
-	mc.RegisterHistogram("ofelia_job_duration_seconds", "Job execution duration in seconds",
-		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300})
+	mc.RegisterHistogram("ofelia_job_duration_seconds", "Duration of a job run in seconds",
+		runDurationBuckets)
 
 	// System metrics
 	mc.RegisterGauge("ofelia_up", "Ofelia service status (1 = up, 0 = down)")
-	mc.RegisterCounter("ofelia_restarts_total", "Total number of service restarts")
 
 	// HTTP metrics
-	mc.RegisterCounter("ofelia_http_requests_total", "Total number of HTTP requests")
+	mc.RegisterCounter("ofelia_http_requests_total", "Total number of answered HTTP requests")
 	mc.RegisterHistogram("ofelia_http_request_duration_seconds", "HTTP request duration in seconds",
 		[]float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1})
 
@@ -305,22 +336,16 @@ func (mc *Collector) InitDefaultMetrics() {
 	// Container monitoring metrics
 	mc.RegisterCounter("ofelia_container_monitor_events_total", "Total container events received")
 	mc.RegisterCounter("ofelia_container_monitor_fallbacks_total", "Total fallbacks to polling")
-	mc.RegisterGauge("ofelia_container_monitor_method", "Container monitoring method (1=events, 0=polling)")
-	mc.RegisterHistogram("ofelia_container_wait_duration_seconds", "Container wait duration in seconds",
-		[]float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10})
-
-	// Retry metrics
-	mc.RegisterCounter("ofelia_job_retries_total", "Total job retry attempts")
-	mc.RegisterCounter("ofelia_job_retry_success_total", "Total successful job retries")
-	mc.RegisterCounter("ofelia_job_retry_failed_total", "Total failed job retries")
-	mc.RegisterHistogram("ofelia_job_retry_delay_seconds", "Retry delay in seconds",
-		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60})
+	mc.RegisterGauge("ofelia_container_monitor_method", "Container monitoring method (1=events, 0=polling or none)")
+	mc.RegisterHistogram("ofelia_container_wait_duration_seconds", "Time spent waiting for a job container to exit in seconds",
+		runDurationBuckets)
 
 	// go-cron ObservabilityHooks metrics
-	mc.RegisterCounter("ofelia_cron_jobs_started_total", "Total cron jobs started")
-	mc.RegisterCounter("ofelia_cron_jobs_completed_total", "Total cron jobs completed")
-	mc.RegisterCounter("ofelia_cron_jobs_panicked_total", "Total cron jobs that panicked")
-	mc.RegisterCounter("ofelia_cron_jobs_scheduled_total", "Total cron job scheduling events")
+	mc.RegisterCounter("ofelia_cron_jobs_started_total", "Total job dispatches, including ones that were then skipped")
+	mc.RegisterCounter("ofelia_cron_jobs_completed_total", "Total job dispatches that ended, including skipped ones")
+	mc.RegisterCounter("ofelia_cron_jobs_panicked_total", "Total job runs that panicked")
+	mc.RegisterCounter("ofelia_cron_jobs_scheduled_total",
+		"Total number of times the schedule of a job was evaluated, including the registration of a job that only runs when triggered")
 
 	// Workflow completion metrics (from go-cron ObservabilityHooks)
 	mc.RegisterCounter("ofelia_workflow_completions_total", "Total workflow completions, including workflows a scheduler stop canceled")
@@ -331,7 +356,21 @@ func (mc *Collector) InitDefaultMetrics() {
 	mc.SetGauge("ofelia_jobs_running", 0)
 }
 
-// JobMetrics tracks job execution metrics
+// RegisterRetryMetrics registers the metrics that RecordJobRetry feeds. They
+// are not among the default metrics, because core.Scheduler retries no job: the
+// middleware chain records a failure on the execution instead of returning it,
+// so the retry executor never sees one.
+func (mc *Collector) RegisterRetryMetrics() {
+	mc.RegisterCounter("ofelia_job_retries_total", "Total job retry attempts")
+	mc.RegisterCounter("ofelia_job_retry_success_total", "Total successful job retries")
+	mc.RegisterCounter("ofelia_job_retry_failed_total", "Total failed job retries")
+	mc.RegisterHistogram("ofelia_job_retry_delay_seconds", "Retry delay in seconds",
+		[]float64{0.1, 0.5, 1, 2, 5, 10, 30, 60})
+}
+
+// JobMetrics tracks the runs of jobs that no core.Scheduler runs. A Collector
+// passed to a scheduler as its recorder receives the runs from there; using
+// JobMetrics on it as well counts them twice.
 type JobMetrics struct {
 	collector *Collector
 	startTime map[string]time.Time
@@ -352,7 +391,6 @@ func (jm *JobMetrics) JobStarted(jobID string) {
 	jm.startTime[jobID] = time.Now()
 	jm.mu.Unlock()
 
-	jm.collector.IncrementCounter("ofelia_jobs_total", 1)
 	jm.collector.adjustGauge("ofelia_jobs_running", 1)
 }
 
@@ -367,6 +405,7 @@ func (jm *JobMetrics) JobCompleted(jobID string, success bool) {
 	}
 	jm.mu.Unlock()
 
+	jm.collector.IncrementCounter("ofelia_jobs_total", 1)
 	if !success {
 		jm.collector.IncrementCounter("ofelia_jobs_failed_total", 1)
 	}
@@ -404,15 +443,13 @@ func HTTPMetrics(mc *Collector) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 
-			// Increment request counter
-			mc.IncrementCounter("ofelia_http_requests_total", 1)
+			// Deferred, so a handler that panics is recorded too
+			defer func() {
+				mc.IncrementCounter("ofelia_http_requests_total", 1)
+				mc.ObserveHistogram("ofelia_http_request_duration_seconds", time.Since(start).Seconds())
+			}()
 
-			// Call next handler
 			next.ServeHTTP(w, r)
-
-			// Record duration
-			duration := time.Since(start).Seconds()
-			mc.ObserveHistogram("ofelia_http_request_duration_seconds", duration)
 		})
 	}
 }

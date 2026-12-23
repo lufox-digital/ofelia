@@ -1853,10 +1853,11 @@ OOMKilled errors
    its own next tick.
 
 3. **Monitor and alert**:
-   ```bash
-   # Set up Prometheus alerts
-   # Alert when memory usage >80% for 5 minutes
-   ```
+   Ofelia's own `/metrics` endpoint (`enable-metrics = true`) reports jobs,
+   Docker operations and HTTP requests, not memory. Take the memory usage from
+   the container runtime, for example cAdvisor, and alert when it stays above
+   80% of the limit for 5 minutes. `ofelia_jobs_running` shows whether many jobs
+   ran at that time.
 
 ### CPU Limit and GOMAXPROCS
 

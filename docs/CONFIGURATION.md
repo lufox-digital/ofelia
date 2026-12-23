@@ -18,6 +18,8 @@ Ofelia supports multiple configuration methods that can be used independently or
 3. INI configuration file
 4. Docker labels
 
+The switches `enable-web`, `web-auth-enabled`, `enable-metrics` and `enable-pprof` are on as soon as one source turns them on: `OFELIA_ENABLE_WEB=false` does not turn off `enable-web = true` in the INI file. `OFELIA_DOCKER_EVENTS` and `OFELIA_DOCKER_INCLUDE_STOPPED` override the INI file in both directions.
+
 **Job state** uses a separate precedence — for jobs with the same name across sources:
 
 1. **API state file** (`--state-file`) — highest; persisted API/UI mutations are authoritative for their own job names
@@ -247,6 +249,7 @@ services:
 | `OFELIA_DOCKER_INCLUDE_STOPPED` | Include stopped containers when reading Docker labels (only for job-run) | false |
 | `OFELIA_ENABLE_WEB` | Enable web UI | false |
 | `OFELIA_WEB_ADDRESS` | Web UI bind address | :8081 |
+| `OFELIA_ENABLE_METRICS` | Serve Prometheus metrics at `/metrics` of the web server, readable without a login | false |
 | `OFELIA_WEB_AUTH_ENABLED` | Enable web UI authentication | false |
 | `OFELIA_WEB_USERNAME` | Web UI username | (none) |
 | `OFELIA_WEB_PASSWORD_HASH` | bcrypt hash of password | (none) |
@@ -510,6 +513,11 @@ web-max-login-attempts = 5
 web-trusted-proxies = 172.17.0.0/16, 10.0.0.0/8
 
 # Monitoring
+# Prometheus metrics at /metrics of the web server, so enable-web is required.
+# The endpoint is readable WITHOUT a login, like /health, also with
+# web-auth-enabled. Also settable as --enable-metrics or OFELIA_ENABLE_METRICS;
+# a change needs a restart. The metrics are listed in packages/metrics.md.
+enable-metrics = false
 enable-pprof = false
 pprof-address = :6060
 
@@ -858,6 +866,7 @@ services:
 | Save only on error | ❌ No | ❌ No | ✅ `save-only-on-error` |
 | Docker host | ❌ No | ✅ `DOCKER_HOST` | ❌ No |
 | Web UI | ❌ No | ✅ `OFELIA_ENABLE_WEB` | ✅ `enable-web` |
+| Prometheus metrics | ❌ No | ✅ `OFELIA_ENABLE_METRICS` | ✅ `enable-metrics` |
 | Webhook definitions | ✅ `ofelia.webhook.NAME.*` | ❌ No | ✅ `[webhook "NAME"]` |
 | Webhook assignment | ✅ `ofelia.job-*.NAME.webhooks` | ❌ No | ✅ `webhooks` in job section |
 

@@ -122,7 +122,7 @@ Uses Go's standard library `log/slog` with `slog.TextHandler`:
 5. Notifications sent (if configured)
          │
          ▼
-6. Metrics updated (execution time, status)
+6. Metrics updated if enabled (execution time, status)
 ```
 
 ### Configuration Reload Flow

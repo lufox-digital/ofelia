@@ -90,7 +90,7 @@
 - **Event Listener**: [`core/container_monitor.go#L50-L100`](../core/container_monitor.go)
 - **Polling Fallback**: [`core/container_monitor.go#L101-L150`](../core/container_monitor.go)
 - **Tests**: [`core/container_monitor_test.go`](../core/container_monitor_test.go)
-- **Metrics**: [`metrics/prometheus.go#L172-L194`](../metrics/prometheus.go)
+- **Metrics**: [`cli/docker_config_handler.go`](../cli/docker_config_handler.go) → [`metrics/prometheus.go`](../metrics/prometheus.go)
 
 ## Configuration
 
@@ -116,8 +116,9 @@
 ### Prometheus Metrics
 - **Collector**: [`metrics/prometheus.go`](../metrics/prometheus.go)
 - **Tests**: [`metrics/prometheus_test.go`](../metrics/prometheus_test.go)
-- **HTTP Handler**: [`metrics/prometheus.go#L241-L247`](../metrics/prometheus.go)
-- **Job Metrics**: [`metrics/prometheus.go#L290-L344`](../metrics/prometheus.go)
+- **HTTP Handler**: [`metrics/prometheus.go`](../metrics/prometheus.go) (`Handler`), registered by [`web/server.go`](../web/server.go) (`RegisterMetricsEndpoint`)
+- **Job Metrics**: [`core/run_metrics.go`](../core/run_metrics.go)
+- **Setting**: [`cli/daemon.go`](../cli/daemon.go) (`enable-metrics`, `initMetrics`)
 
 ### Structured Logging
 - **Logger**: stdlib `log/slog` (used directly, no wrapper)
@@ -218,7 +219,7 @@
 2. **Context Creation**: [`core/context.go#L42`](../core/context.go)
 3. **Middleware Chain**: [`core/context.go#L68-L103`](../core/context.go)
 4. **Job Execution**: [`core/runjob.go#L98`](../core/runjob.go)
-5. **Metrics Recording**: [`metrics/prometheus.go#L305-L333`](../metrics/prometheus.go)
+5. **Metrics Recording** (with `enable-metrics`): [`core/run_metrics.go`](../core/run_metrics.go)
 6. **Logging**: stdlib `log/slog` (used directly throughout)
 
 ### Configuration Update Flow

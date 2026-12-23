@@ -90,6 +90,8 @@ No Docker required - runs commands directly on the host system.
 - **Optional web UI** enabled with `--enable-web` and bound via
   `--web-address` to view job status. Static files for the UI are embedded in
   the binary.
+- **Optional Prometheus metrics** at `/metrics` of the web server, enabled with
+  `--enable-metrics`.
 - **Removed job history** keeps deregistered jobs in memory and shows them in the web UI.
 - **Enhanced web UI** allows editing and deleting jobs, shows job origin and type, displays each job's configuration and renders the scheduler configuration in a table with empty job sections hidden. Action buttons now use clear icons.
 - **Timezone selector** in the web UI lets you view timestamps in local, server or UTC time and remembers your choice.
@@ -159,6 +161,12 @@ UTC and have that preference saved locally.
 Creating `run` or `exec` jobs requires Ofelia to run with Docker access; the
 server rejects such requests if no Docker client is available.
 
+When `--enable-metrics` is specified as well, the web server answers
+`GET /metrics` in the Prometheus text format. Like `/health`, the endpoint is
+readable without a login, also with `web-auth-enabled`. The metrics are totals
+of the whole daemon and contain no job names, commands or container names. See
+[Metrics](docs/packages/metrics.md) for the list and a scrape configuration.
+
 ![The Ofelia web UI, light theme on the left and dark on the right](docs/images/dashboard-light-dark.png)
 
 The UI follows the system color scheme by default; the theme control in the
@@ -209,7 +217,8 @@ Use `--json` for machine-readable output suitable for monitoring integrations.
 ### Environment variables
 
 You can configure the same options with environment variables. When set,
-they override values from the config file and Docker labels.
+they override values from the config file and Docker labels, except for the
+switches described under [Configuration precedence](#configuration-precedence).
 
 | Variable | Corresponding flag | Description |
 | --- | --- | --- |
@@ -222,6 +231,7 @@ they override values from the config file and Docker labels.
 | `OFELIA_PPROF_ADDRESS` | `--pprof-address` | Address for the pprof server |
 | `OFELIA_ENABLE_WEB` | `--enable-web` | Enable the web UI |
 | `OFELIA_WEB_ADDRESS` | `--web-address` | Address for the web UI server |
+| `OFELIA_ENABLE_METRICS` | `--enable-metrics` | Serve Prometheus metrics at `/metrics` of the web server, readable without a login |
 
 > See [Configuration Reference](docs/CONFIGURATION.md) for all available options including job-specific parameters.
 
@@ -235,13 +245,19 @@ Ofelia merges options from multiple sources in the following order. Values from 
 4. Command-line flags
 5. Environment variables
 
+The switches `enable-web`, `web-auth-enabled`, `enable-metrics` and
+`enable-pprof` are on as soon as one source turns them on: a flag or an
+environment variable set to `false` does not turn off what `config.ini` turns
+on. `OFELIA_DOCKER_EVENTS` and `OFELIA_DOCKER_INCLUDE_STOPPED` override the file
+in both directions.
+
 The daemon watches `config.ini` and reloads it automatically when the file changes.
 
 Job definitions and most `[global]` middleware options (`save-*`,
 `mail-*`, `webhook-*`, `log-level`, `max-runtime`, `max-concurrent-jobs`) are applied on reload, as are new and
 changed `[webhook "name"]` sections. Options that start
-servers (`enable-web`, `web-address`, `enable-pprof`, `pprof-address`) and all
-`[docker]` settings require restarting the daemon.
+servers (`enable-web`, `web-address`, `enable-metrics`, `enable-pprof`,
+`pprof-address`) and all `[docker]` settings require restarting the daemon.
 
 ## Configuration
 
@@ -307,6 +323,7 @@ See [Architecture overview](docs/architecture.md) for details about the schedule
 - `log-level` - logging level (DEBUG, INFO, NOTICE, WARNING, ERROR, CRITICAL). When set in the config file this level is applied from startup unless `--log-level` is provided.
 - `enable-web` - enable the built-in web UI.
 - `web-address` - address for the web UI server (default `:8081`).
+- `enable-metrics` - serve Prometheus metrics at `/metrics` of the web server (default `false`). Needs `enable-web`; the endpoint is readable without a login. Container labels cannot set it.
 - `enable-pprof` - enable the pprof debug server.
 - `pprof-address` - address for the pprof server (default `127.0.0.1:8080`).
 - `max-runtime` - default maximum duration a run, service or `run`-mode compose job may run (default `24h`).
