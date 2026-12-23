@@ -83,7 +83,7 @@ func (j *RunServiceJob) Validate() error {
 	if j.Image == "" {
 		return ErrImageRequired
 	}
-	return nil
+	return j.validateRetry()
 }
 
 // Run pulls the image, creates the swarm service and blocks while polling its

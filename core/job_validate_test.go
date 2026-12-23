@@ -59,3 +59,35 @@ func TestComposeJobValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestValidate_RetryDelays(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(j *BareJob, ms int){
+		"retry-delay-ms":     func(j *BareJob, ms int) { j.RetryDelayMs = ms },
+		"retry-max-delay-ms": func(j *BareJob, ms int) { j.RetryMaxDelayMs = ms },
+	} {
+		for _, ms := range []int{0, 1, -1} {
+			bare := BareJob{Command: "true"}
+			set(&bare, ms)
+			for kind, j := range map[string]interface{ Validate() error }{
+				"exec":    &ExecJob{BareJob: BareJob{Command: "true", RetryDelayMs: bare.RetryDelayMs, RetryMaxDelayMs: bare.RetryMaxDelayMs}, Container: "c"},
+				"run":     &RunJob{BareJob: BareJob{RetryDelayMs: bare.RetryDelayMs, RetryMaxDelayMs: bare.RetryMaxDelayMs}, Image: "i"},
+				"local":   &LocalJob{BareJob: BareJob{Command: "true", RetryDelayMs: bare.RetryDelayMs, RetryMaxDelayMs: bare.RetryMaxDelayMs}},
+				"service": &RunServiceJob{BareJob: BareJob{RetryDelayMs: bare.RetryDelayMs, RetryMaxDelayMs: bare.RetryMaxDelayMs}, Image: "i"},
+				"compose": &ComposeJob{BareJob: BareJob{RetryDelayMs: bare.RetryDelayMs, RetryMaxDelayMs: bare.RetryMaxDelayMs}, Service: "s", File: "compose.yml"},
+			} {
+				got := ""
+				if err := j.Validate(); err != nil {
+					got = err.Error()
+				}
+				want := ""
+				if ms < 0 {
+					want = name + " must not be negative: -1"
+				}
+				if got != want {
+					t.Errorf("%s with %s = %d: Validate() = %q, want %q", kind, name, ms, got, want)
+				}
+			}
+		}
+	}
+}

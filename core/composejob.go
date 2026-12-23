@@ -646,7 +646,7 @@ func (j *ComposeJob) Validate() error {
 	if _, err := j.projectArgs(validator); err != nil {
 		return err
 	}
-	return nil
+	return j.validateRetry()
 }
 
 // commandArgs returns the arguments of the command, or none without a command.

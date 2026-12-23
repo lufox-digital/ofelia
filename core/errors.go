@@ -49,6 +49,8 @@ var (
 	ErrImageRequired         = errors.New("job-service-run requires 'image' to create a new swarm service")
 	ErrInvalidVolume         = errors.New("invalid volume: expected source:target[:ro|rw]")
 	ErrMaxRuntimeNegative    = errors.New("max-runtime must not be negative")
+	ErrRetryDelayNegative    = errors.New("retry-delay-ms must not be negative")
+	ErrRetryMaxDelayNegative = errors.New("retry-max-delay-ms must not be negative")
 
 	// Scheduler errors
 	ErrSchedulerTimeout        = errors.New("scheduler stop timed out")

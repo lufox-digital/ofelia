@@ -193,5 +193,5 @@ func (j *ExecJob) Validate() error {
 	if strings.TrimSpace(j.Command) == "" {
 		return ErrEmptyCommand
 	}
-	return nil
+	return j.validateRetry()
 }

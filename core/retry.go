@@ -38,6 +38,17 @@ func (j *BareJob) GetRetryConfig() RetryConfig {
 	}
 }
 
+// validateRetry refuses negative delays. Zero takes the default.
+func (j *BareJob) validateRetry() error {
+	if j.RetryDelayMs < 0 {
+		return fmt.Errorf("%w: %d", ErrRetryDelayNegative, j.RetryDelayMs)
+	}
+	if j.RetryMaxDelayMs < 0 {
+		return fmt.Errorf("%w: %d", ErrRetryMaxDelayNegative, j.RetryMaxDelayMs)
+	}
+	return nil
+}
+
 // MetricsRecorder interface for recording retry and monitoring metrics
 type MetricsRecorder interface {
 	// RecordJobRetry records a retry that ended; retry counts from 1, so the

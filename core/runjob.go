@@ -149,7 +149,7 @@ func (j *RunJob) Validate() error {
 	if j.Image == "" && j.Container == "" {
 		return ErrImageOrContainer
 	}
-	return nil
+	return j.validateRetry()
 }
 
 func (j *RunJob) setContainerID(id string) {

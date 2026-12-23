@@ -1115,6 +1115,8 @@ have done part of its work.
 | `retry-exponential` | `true` | Double the wait before each further retry. With `false` every wait is `retry-delay-ms`. |
 | `retry-max-delay-ms` | `60000` | Longest wait with `retry-exponential`, in milliseconds. `0` takes the default. |
 
+Ofelia refuses a job with a negative delay and names the option in the log.
+
 As labels the options are written like every other one, for example
 `ofelia.job-exec.fetch-rates.max-retries: "3"`. A change takes effect after a
 restart. Jobs created through the web API and jobs of a registered Compose
