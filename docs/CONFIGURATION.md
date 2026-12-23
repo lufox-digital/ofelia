@@ -1146,8 +1146,9 @@ when:
 - the connection to Docker broke while the command ran, or Docker reported no
   exit code;
 - the container or service of the attempt could not be removed;
-- Docker reports no failed end of the container of a `job-compose`. This includes
-  a failure before the container starts, such as an invalid Compose file or a
+- Docker reports no failed end of the container of a `job-compose`, or something
+  stopped the container, such as `docker stop` or the cleanup of Ofelia after a
+  broken connection. This includes a failure before the container starts, such as an invalid Compose file or a
   failed image pull. Ofelia reads the end from Docker's event stream, so a proxy
   in front of the Docker socket has to allow `/events`.
 

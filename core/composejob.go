@@ -257,9 +257,11 @@ func (j *ComposeJob) Run(ctx *Context) error {
 }
 
 // containerFailed reports whether Docker says that the run container with the
-// given label ended with a non-zero exit code. The exit code of the CLI is no
-// evidence: a lost connection to Docker gives 1 as well, and the container may
-// have succeeded since.
+// given label ended by itself with a non-zero exit code. The exit code of the
+// CLI is no evidence: a lost connection to Docker gives 1 as well, and the
+// container may have succeeded since. Nor is the exit code of a container that
+// was sent a signal, for example by finishRun, which stops a healthy container
+// after a lost connection.
 func (j *ComposeJob) containerFailed(ctx *Context, label string) bool {
 	if j.Provider == nil {
 		return false
@@ -271,13 +273,13 @@ func (j *ComposeJob) containerFailed(ctx *Context, label string) bool {
 		// daemon finds no other container.
 		Since: ctx.Execution.Date.Add(-24 * time.Hour),
 		Filters: map[string][]string{
-			"type": {"container"}, "event": {domain.EventActionDie}, "label": {label},
+			"type": {"container"}, "event": {domain.EventActionKill, domain.EventActionDie}, "label": {label},
 		},
 	})
 	select {
 	case event, ok := <-events:
 		exitCode, err := strconv.Atoi(event.Actor.Attributes["exitCode"])
-		return ok && err == nil && exitCode != 0
+		return ok && event.Action == domain.EventActionDie && err == nil && exitCode != 0
 	case <-eventCtx.Done():
 		return false
 	}
