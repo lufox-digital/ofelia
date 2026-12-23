@@ -13,6 +13,7 @@ import (
 
 	"github.com/gobs/args"
 
+	dockeradapter "github.com/netresearch/ofelia/core/adapters/docker"
 	"github.com/netresearch/ofelia/core/domain"
 )
 
@@ -210,7 +211,9 @@ func (j *RunJob) Run(ctx *Context) (err error) {
 		// from the container of the next attempt.
 		if created && containerID != "" && j.MaxRetries > 0 {
 			j.setContainerID(containerID)
-			j.cleanupAfterRun(runCtx, ctx)
+			if !j.cleanupAfterRun(runCtx, ctx) {
+				err = domain.Unrepeatable(err)
+			}
 		}
 		return err
 	}
@@ -375,7 +378,7 @@ func (j *RunJob) buildContainer(ctx context.Context) (string, error) {
 
 	containerID, err := j.Provider.CreateContainer(ctx, config, name)
 	if err != nil {
-		return "", fmt.Errorf("creating container: %w", err)
+		return "", dockeradapter.UnlessRefused(fmt.Errorf("creating container: %w", err))
 	}
 
 	// Connect to network if specified
@@ -395,7 +398,7 @@ func (j *RunJob) buildContainer(ctx context.Context) (string, error) {
 
 func (j *RunJob) startContainer(ctx context.Context) error {
 	if err := j.Provider.StartContainer(ctx, j.getContainerID()); err != nil {
-		return fmt.Errorf("starting container: %w", err)
+		return dockeradapter.UnlessRefused(fmt.Errorf("starting container: %w", err))
 	}
 	return nil
 }

@@ -3,7 +3,13 @@
 
 package docker
 
-import "errors"
+import (
+	"errors"
+
+	cerrdefs "github.com/containerd/errdefs"
+
+	"github.com/netresearch/ofelia/core/domain"
+)
 
 // ErrNilDockerClient is returned by any *ServiceAdapter method when the
 // embedded Docker SDK client is nil. The supported wiring (`NewClient` /
@@ -63,3 +69,16 @@ var ErrHTTPSRequiresUsableCertMaterial = errors.New("https:// has TLS material c
 // panic on a hand-rolled nil. Returning a typed sentinel keeps the failure
 // branchable via errors.Is and consistent with ErrNilExecConfig.
 var ErrNilContainerConfig = errors.New("container: nil ContainerConfig")
+
+// UnlessRefused marks err, the error of a request that creates or starts
+// something, with domain.Unrepeatable unless the daemon refused the request.
+// Any other error, such as a lost connection, a timeout or an internal error of
+// the daemon, leaves open whether the request took effect.
+func UnlessRefused(err error) error {
+	if domain.IsNotFound(err) || errors.Is(err, domain.ErrConflict) ||
+		errors.Is(err, domain.ErrUnauthorized) || errors.Is(err, domain.ErrForbidden) ||
+		cerrdefs.IsInvalidArgument(err) {
+		return err
+	}
+	return domain.Unrepeatable(err)
+}

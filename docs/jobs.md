@@ -376,7 +376,7 @@ container is started with `docker compose run --rm`.
     command cannot be stopped: the value is ignored with a logged warning, and
     the job API rejects it.
 - `max-retries`: integer = `0`
-  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated
+  - How many more times a failed run is attempted. See [Retrying Failed Jobs](CONFIGURATION.md#retrying-failed-jobs) for the options `retry-delay-ms`, `retry-exponential` and `retry-max-delay-ms` and for what is not repeated. Ignored with a logged warning when `exec = true`
 - `run-on-startup`: boolean = `false`
   - Run the job once immediately when the scheduler starts, before regular cron-based scheduling begins. Startup executions are dispatched in non-blocking goroutines so they do not delay scheduler startup.
 

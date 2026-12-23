@@ -41,6 +41,7 @@ func (c *Config) assembleJob(name string, j jobConfig) error {
 		j.Name = name
 	case *ComposeJobConfig:
 		c.dropComposeExecMaxRuntime(name, &j.ComposeJob)
+		c.dropComposeExecRetries(name, &j.ComposeJob)
 		j.Provider = c.dockerProvider()
 		j.Name = name
 	default:

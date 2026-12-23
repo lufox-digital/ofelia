@@ -1092,8 +1092,9 @@ no-overlap = true
 ## Retrying Failed Jobs
 
 A job that fails can run again on its own. Retries are off by default and work
-for every job kind, from the INI file and from container labels, whether the
-run was started by the schedule, by hand or by another job.
+for every job kind except a `job-compose` with `exec = true`, from the INI file
+and from container labels, whether the run was started by the schedule, by hand
+or by another job.
 
 ```ini
 [job-exec "fetch-rates"]
@@ -1134,11 +1135,25 @@ project have no retry options.
   once. The run then counts as failed, and the retry is not made up for later.
   Disabling the job does not end a run, and so does not end its retries.
 
-**An attempt is not repeated** when it was canceled, and when Ofelia cannot tell
-whether its work has ended or knows that it succeeded: the connection to Docker
-broke while the command ran, the container or service of the attempt could not
-be removed, or a Compose run could not be confirmed as ended. Repeating it could
-run the work twice at the same time.
+**An attempt is repeated only when it is certain that it failed and that nothing
+of it still runs.** Otherwise the work could run twice. So no attempt follows
+when:
+
+- the run was canceled;
+- Docker did not clearly refuse a request to create or start something, for
+  example because the connection broke, the request timed out or Docker answered
+  with an internal error. The container or service may exist all the same;
+- the connection to Docker broke while the command ran, or Docker reported no
+  exit code;
+- the container or service of the attempt could not be removed;
+- Docker reports no failed end of the container of a `job-compose`. This includes
+  a failure before the container starts, such as an invalid Compose file or a
+  failed image pull. Ofelia reads the end from Docker's event stream, so a proxy
+  in front of the Docker socket has to allow `/events`.
+
+A `job-compose` with `exec = true` is never repeated, because its command may go
+on in the container after `docker compose exec` has failed. Ofelia ignores
+`max-retries` there and logs a warning when it loads the job.
 
 A `job-run` with `delete = false` keeps the container of a failed attempt. Its
 name is then taken, so the next attempt fails, unless `container-name` is set to

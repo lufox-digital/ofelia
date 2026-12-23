@@ -1561,6 +1561,16 @@ func (c *Config) dropComposeExecMaxRuntime(name string, j *core.ComposeJob) {
 	}
 }
 
+// dropComposeExecRetries removes max-retries from a compose job in exec mode:
+// nothing tells whether its command has ended, see core.ComposeJob.GetRetryConfig.
+func (c *Config) dropComposeExecRetries(name string, j *core.ComposeJob) {
+	if j.Exec && j.MaxRetries > 0 {
+		c.logger.Warn("max-retries is ignored for a compose job with exec = true: after a failure Ofelia cannot tell "+
+			"whether the command still runs", "job", name, "max-retries", j.MaxRetries)
+		j.MaxRetries = 0
+	}
+}
+
 // validatable is an optional interface for jobs that support validation
 type validatable interface {
 	Validate() error
