@@ -1444,12 +1444,15 @@ Validate configuration before deployment:
 # Validate INI file
 ofelia validate --config=/etc/ofelia/config.ini
 
-# Test specific job
-ofelia test --config=/etc/ofelia/config.ini --job=backup
+# Check the config, the Docker connection, the schedules and the images
+ofelia doctor --config=/etc/ofelia/config.ini
 
-# Dry run (show what would be executed)
-ofelia daemon --config=/etc/ofelia/config.ini --dry-run
+# Show the effective configuration
+ofelia config --config=/etc/ofelia/config.ini
 ```
+
+To start one job by hand, use the run button of the web UI or
+`POST /api/jobs/run` (see [API.md](API.md#run-a-job-now)).
 
 ---
 *See also: [API Documentation](./API.md) | [CLI Package](./packages/cli.md) | [Project Index](./PROJECT_INDEX.md)*
