@@ -101,7 +101,7 @@ func TestRetryExecutor(t *testing.T) {
 			Name:             "test-job",
 			MaxRetries:       3,
 			RetryDelayMs:     100,
-			RetryExponential: true,
+			RetryExponential: new(true),
 			RetryMaxDelayMs:  500,
 		}
 
@@ -173,7 +173,7 @@ func TestRetryConfig(t *testing.T) {
 		Name:             "test-job",
 		MaxRetries:       5,
 		RetryDelayMs:     2000,
-		RetryExponential: true,
+		RetryExponential: new(true),
 		RetryMaxDelayMs:  120000,
 	}
 

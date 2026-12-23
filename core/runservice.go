@@ -133,12 +133,15 @@ func (j *RunServiceJob) Run(ctx *Context) error {
 
 	if delErr := j.deleteService(deleteCtx, ctx, svcID); delErr != nil {
 		if watchErr == nil {
-			return delErr
+			// The task itself succeeded.
+			return domain.Unrepeatable(delErr)
 		}
 		// watchErr (typically MaxRuntime / cancellation) takes precedence as
 		// the surfaced return; log delErr so a failed RemoveService isn't
 		// silently swallowed and orphan services are observable.
 		ctx.Log(fmt.Sprintf("RunServiceJob: cleanup deleteService failed (watchErr=%v): %v", watchErr, delErr))
+		// The service may still be running.
+		watchErr = domain.Unrepeatable(watchErr)
 	}
 	return watchErr
 }
@@ -198,7 +201,12 @@ func (j *RunServiceJob) buildService(ctx context.Context) (string, error) {
 
 	serviceID, err := j.Provider.CreateService(ctx, spec, domain.ServiceCreateOptions{})
 	if err != nil {
-		return "", fmt.Errorf("create service: %w", err)
+		err = fmt.Errorf("create service: %w", err)
+		if errors.Is(err, domain.ErrConnectionFailed) || errors.Is(err, domain.ErrTimeout) {
+			// The daemon may have created the service all the same.
+			err = domain.Unrepeatable(err)
+		}
+		return "", err
 	}
 
 	return serviceID, nil
@@ -228,7 +236,7 @@ func (j *RunServiceJob) watchContainer(ctx context.Context, jobCtx *Context, svc
 
 	svc, err := j.Provider.InspectService(ctx, svcID)
 	if err != nil {
-		return fmt.Errorf("inspect service %s: %w", svcID, err)
+		return domain.Unrepeatable(fmt.Errorf("inspect service %s: %w", svcID, err))
 	}
 
 	startTime := time.Now()

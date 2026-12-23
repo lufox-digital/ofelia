@@ -94,6 +94,7 @@ linters:
       ignore-sig-regexps:
         - errors\.New\(
         - \*github\.com/netresearch/ofelia/core\.Context\)\.Next\(
+        - core/domain\.Unrepeatable\( # wraps an error without changing its text
     staticcheck:
       # Explicit selection instead of the blanket `text: "QF"` exclusion this
       # replaces: that regex matched every QF#### check by message text, and

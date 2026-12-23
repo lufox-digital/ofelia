@@ -186,7 +186,7 @@ func (s *ExecServiceAdapter) Run(
 		if ctx.Err() != nil {
 			return s.inspectAfterCancel(ctx, execID)
 		}
-		return -1, err
+		return -1, execStartError(err)
 	}
 	defer hijacked.Close()
 	// The attached stream is not bound to ctx: close it on cancellation so
@@ -199,7 +199,7 @@ func (s *ExecServiceAdapter) Run(
 		return s.inspectAfterCancel(ctx, execID)
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		return -1, fmt.Errorf("copying exec output: %w", err)
+		return -1, domain.Unrepeatable(fmt.Errorf("copying exec output: %w", err))
 	}
 
 	// Get exit code
@@ -208,10 +208,19 @@ func (s *ExecServiceAdapter) Run(
 		if ctx.Err() != nil {
 			return s.inspectAfterCancel(ctx, execID)
 		}
-		return -1, err
+		return -1, domain.Unrepeatable(err)
 	}
 
 	return inspect.ExitCode, nil
+}
+
+// execStartError marks the error of a start request, unless the daemon said
+// with it that it started nothing.
+func execStartError(err error) error {
+	if domain.IsNotFound(err) || errors.Is(err, domain.ErrConflict) {
+		return err
+	}
+	return domain.Unrepeatable(err)
 }
 
 // copyExecOutput copies an attached exec stream to stdout and stderr. In TTY

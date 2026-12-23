@@ -220,7 +220,12 @@ func (j *ComposeJob) Run(ctx *Context) error {
 	}
 	if j.Exec {
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("compose run: %w", err)
+			err = fmt.Errorf("compose run: %w", err)
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == -1 {
+				// A signal ended the CLI, not the command in the container.
+				err = domain.Unrepeatable(err)
+			}
+			return err
 		}
 		return nil
 	}

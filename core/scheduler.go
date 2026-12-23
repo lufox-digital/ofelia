@@ -1646,10 +1646,9 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	recordEnd, returned := w.s.observeRun(e), false
 	defer func() { recordEnd(!returned) }()
 
-	// Execute with retry logic
-	err = w.s.retryExecutor.ExecuteWithRetry(w.j, jctx, func(c *Context) error {
-		return c.Next()
-	})
+	// Next records a failure on the execution. Retries happen inside it, see
+	// Context.runJob.
+	err = jctx.Next() //nolint:contextcheck // jctx carries boundedCtx
 
 	w.stop(jctx, err)
 	returned = true
@@ -1690,7 +1689,7 @@ func (w *jobWrapper) skipOverLimit(ctx context.Context, limit int) {
 	jctx := NewContextWithContext(ctx, w.s, w.j, e)
 	jctx.Start()
 	jctx.Stop(ErrSkippedExecution)
-	_ = jctx.Next() // runs only the middlewares that continue on stop
+	_ = jctx.Next() //nolint:contextcheck // jctx carries ctx; runs only the middlewares that continue on stop
 	w.publish(jctx)
 }
 

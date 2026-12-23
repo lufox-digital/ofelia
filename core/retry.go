@@ -4,11 +4,14 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"time"
+
+	"github.com/netresearch/ofelia/core/domain"
 )
 
 // RetryConfig contains retry configuration for a job
@@ -30,14 +33,16 @@ func (j *BareJob) GetRetryConfig() RetryConfig {
 	return RetryConfig{
 		MaxRetries:       j.MaxRetries,
 		RetryDelayMs:     j.RetryDelayMs,
-		RetryExponential: j.RetryExponential,
+		RetryExponential: j.RetryExponential != nil && *j.RetryExponential,
 		RetryMaxDelayMs:  j.RetryMaxDelayMs,
 	}
 }
 
 // MetricsRecorder interface for recording retry and monitoring metrics
 type MetricsRecorder interface {
-	RecordJobRetry(jobName string, attempt int, success bool)
+	// RecordJobRetry records a retry that ended; retry counts from 1, so the
+	// first run of the job is never reported.
+	RecordJobRetry(jobName string, retry int, success bool)
 	RecordContainerEvent()
 	RecordContainerMonitorFallback()
 	RecordContainerMonitorMethod(usingEvents bool)
@@ -71,109 +76,106 @@ func (re *RetryExecutor) SetMetricsRecorder(metrics MetricsRecorder) {
 	re.metrics = metrics
 }
 
-// ExecuteWithRetry executes a job with retry logic
+// ExecuteWithRetry calls runFunc and, while it fails and job has retries left,
+// calls it again after the configured delay. The error it returns is the one of
+// the last attempt. A failure that repeatable refuses ends the loop at once, and
+// the end of ctx's context ends the wait.
 func (re *RetryExecutor) ExecuteWithRetry(job Job, ctx *Context, runFunc func(*Context) error) error {
-	// Check if job supports retries
 	retryableJob, ok := job.(RetryableJob)
 	if !ok {
-		// No retry support, execute once
 		return runFunc(ctx)
 	}
-
 	config := retryableJob.GetRetryConfig()
-
-	// If no retries configured, execute once
 	if config.MaxRetries <= 0 {
 		return runFunc(ctx)
 	}
 
-	var lastErr error
-	attempt := 0
-
-	for attempt <= config.MaxRetries {
-		// Execute the job
+	name, attempts := job.GetName(), config.MaxRetries+1
+	for retry := 0; ; retry++ {
 		err := runFunc(ctx)
+		if retry > 0 && re.metrics != nil {
+			re.metrics.RecordJobRetry(name, retry, err == nil)
+		}
 
-		// Success
-		if err == nil {
-			re.recordRetrySuccess(job.GetName(), attempt)
+		switch {
+		case err == nil:
+			if retry > 0 {
+				re.logger.Info(fmt.Sprintf("Job %s succeeded after %d retries", name, retry))
+			}
 			return nil
-		}
-		if errors.Is(err, ErrComposeTerminationUnconfirmed) {
+		case !repeatable(ctx.RunContext(), err):
+			re.logger.Warn("Job failed and is not retried: it was canceled or skipped, or its work may still be going on",
+				"job", name, "attempt", retry+1, "maxAttempts", attempts, "error", err)
 			return err
+		case retry >= config.MaxRetries:
+			re.logger.Error(fmt.Sprintf("Job %s failed after %d attempts: %v", name, attempts, err))
+			return fmt.Errorf("job failed after %d attempts: %w", attempts, err)
 		}
 
-		lastErr = err
-
-		// Check if we have retries left
-		if attempt >= config.MaxRetries {
-			break
-		}
-
-		// Calculate delay
-		delay := re.calculateDelay(config, attempt)
-
+		delay := re.calculateDelay(config, retry)
 		re.logger.Warn("Job failed, retrying",
-			"job", job.GetName(), "attempt", attempt+1, "maxRetries", config.MaxRetries+1,
-			"error", err, "backoff", delay)
+			"job", name, "attempt", retry+1, "maxAttempts", attempts, "error", err, "backoff", delay)
+		re.logOutput(name, ctx.Execution, retry+1)
 
-		// Record retry attempt in metrics
-		re.recordRetryAttempt(job.GetName(), attempt+1)
-
-		// Wait before retry, honoring scheduler / job cancellation so
-		// SIGTERM drains promptly even mid-retry. Pre-fix this was a bare
-		// time.Sleep that blocked daemon shutdown for up to RetryDelay ×
-		// MaxRetries. Fixes
-		// https://github.com/lufox-digital/ofelia/issues/687; sibling to the
-		// webhook backoff fix in #685 / #673.
-		runCtx := ctx.RunContext()
-		select {
-		case <-time.After(delay):
-		case <-runCtx.Done():
-			return fmt.Errorf("job %q retry interrupted: %w", job.GetName(), runCtx.Err())
+		if waitErr := re.wait(ctx.RunContext(), delay); waitErr != nil {
+			return fmt.Errorf("job %q retry interrupted: %w; last attempt: %w", name, waitErr, err)
 		}
-
-		attempt++
+		ctx.Execution.resetOutput()
 	}
-
-	// All retries exhausted
-	re.logger.Error(fmt.Sprintf("Job %s failed after %d retries: %v",
-		job.GetName(), config.MaxRetries+1, lastErr))
-
-	// Record final failure in metrics
-	re.recordRetryAttempt(job.GetName(), config.MaxRetries+1)
-
-	return fmt.Errorf("job failed after %d attempts: %w", config.MaxRetries+1, lastErr)
 }
 
-// recordRetrySuccess logs and records a metric for a successful retry.
-func (re *RetryExecutor) recordRetrySuccess(jobName string, attempt int) {
-	if attempt > 0 {
-		re.logger.Info(fmt.Sprintf("Job %s succeeded after %d retries", jobName, attempt))
-		if re.metrics != nil {
-			re.metrics.RecordJobRetry(jobName, attempt, true)
+// repeatable reports whether a run that failed with err may be repeated: it was
+// neither canceled nor skipped, did not reach its max-runtime, and its work has
+// ended without success.
+func repeatable(runCtx context.Context, err error) bool {
+	return runCtx.Err() == nil &&
+		!errors.Is(err, ErrSkippedExecution) &&
+		!errors.Is(err, ErrMaxTimeRunning) &&
+		!errors.Is(err, ErrComposeTerminationUnconfirmed) &&
+		!domain.IsUnrepeatable(err)
+}
+
+// wait blocks for delay, or until runCtx ends and then returns its cause.
+func (re *RetryExecutor) wait(runCtx context.Context, delay time.Duration) error {
+	start := time.Now()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-runCtx.Done():
+	}
+	if runCtx.Err() != nil {
+		cause := context.Cause(runCtx)
+		if errors.Is(cause, context.DeadlineExceeded) {
+			return ErrMaxTimeRunning // the bound of the run, see runContext
 		}
+		return cause //nolint:wrapcheck // the caller wraps it
+	}
+	if r, ok := re.metrics.(JobRunRecorder); ok {
+		r.RecordRetryDelay(time.Since(start).Seconds())
+	}
+	return nil
+}
+
+// logOutput logs what a failed attempt wrote; the execution keeps only the
+// output of the last attempt.
+func (re *RetryExecutor) logOutput(name string, e *Execution, attempt int) {
+	if e.OutputStream != nil && e.OutputStream.TotalWritten() > 0 {
+		re.logger.Info(fmt.Sprintf(logPrefix, name, e.ID, fmt.Sprintf("Attempt %d StdOut: %s", attempt, e.OutputStream)))
+	}
+	if e.ErrorStream != nil && e.ErrorStream.TotalWritten() > 0 {
+		re.logger.Info(fmt.Sprintf(logPrefix, name, e.ID, fmt.Sprintf("Attempt %d StdErr: %s", attempt, e.ErrorStream)))
 	}
 }
 
-// recordRetryAttempt records a failed retry attempt in metrics.
-func (re *RetryExecutor) recordRetryAttempt(jobName string, attempt int) {
-	if re.metrics != nil {
-		re.metrics.RecordJobRetry(jobName, attempt, false)
-	}
-}
-
-// calculateDelay calculates the retry delay based on configuration
-func (re *RetryExecutor) calculateDelay(config RetryConfig, attempt int) time.Duration {
-	delayMs := config.RetryDelayMs
-
+// calculateDelay returns the wait before the retry that follows the given number
+// of retries. With exponential backoff it doubles each time, up to the maximum.
+func (re *RetryExecutor) calculateDelay(config RetryConfig, retries int) time.Duration {
+	delayMs := float64(config.RetryDelayMs)
 	if config.RetryExponential {
-		// Exponential backoff: delay * 2^attempt
-		delayMs = min(
-			// Cap at maximum delay
-			int(float64(config.RetryDelayMs)*math.Pow(2, float64(attempt))), config.RetryMaxDelayMs)
+		// Compared as floats: the doubled value soon exceeds an int.
+		delayMs = min(delayMs*math.Pow(2, float64(retries)), float64(config.RetryMaxDelayMs))
 	}
-
 	return time.Duration(delayMs) * time.Millisecond
 }
 

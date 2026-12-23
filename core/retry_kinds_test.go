@@ -1,0 +1,254 @@
+// Copyright (c) 2026 Lufox Digital GmbH
+// SPDX-License-Identifier: MIT
+
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ofelia/core/domain"
+)
+
+// attemptProvider is a Docker provider whose containers, execs and services
+// end with exit code 1 until the attempt number succeedAt. It records the
+// calls that create and remove something. The runs of these tests do not
+// overlap, so it needs no lock.
+type attemptProvider struct {
+	DockerProvider
+	succeedAt  int
+	attempts   int
+	calls      []string
+	waitErr    error
+	removeErr  error
+	connectErr error
+}
+
+func (p *attemptProvider) exitCode() int {
+	if p.attempts >= p.succeedAt {
+		return 0
+	}
+	return 1
+}
+
+func (p *attemptProvider) RunExec(_ context.Context, _ string, _ *domain.ExecConfig, stdout, _ io.Writer) (int, error) {
+	p.attempts++
+	fmt.Fprintf(stdout, "out%d", p.attempts)
+	return p.exitCode(), p.waitErr
+}
+
+func (p *attemptProvider) EnsureImage(context.Context, string, bool) error { return nil }
+
+func (p *attemptProvider) CreateContainer(context.Context, *domain.ContainerConfig, string) (string, error) {
+	p.attempts++
+	id := fmt.Sprintf("c%d", p.attempts)
+	p.calls = append(p.calls, "create "+id)
+	return id, nil
+}
+
+func (p *attemptProvider) FindNetworkByName(context.Context, string) ([]domain.Network, error) {
+	return []domain.Network{{ID: "n"}}, nil
+}
+
+func (p *attemptProvider) ConnectNetwork(context.Context, string, string) error { return p.connectErr }
+func (p *attemptProvider) StartContainer(context.Context, string) error         { return nil }
+
+func (p *attemptProvider) WaitContainer(context.Context, string) (int64, error) {
+	return int64(p.exitCode()), p.waitErr
+}
+
+func (p *attemptProvider) CopyContainerLogs(_ context.Context, id string, stdout, _ io.Writer, _ ContainerLogsOptions) error {
+	fmt.Fprint(stdout, "out"+strings.TrimPrefix(id, "c"))
+	return nil
+}
+
+func (p *attemptProvider) RemoveContainer(_ context.Context, id string, _ bool) error {
+	p.calls = append(p.calls, "remove "+id)
+	return p.removeErr
+}
+
+func (p *attemptProvider) ListContainers(context.Context, domain.ListOptions) ([]domain.Container, error) {
+	return nil, nil
+}
+
+func (p *attemptProvider) CreateService(context.Context, domain.ServiceSpec, domain.ServiceCreateOptions) (string, error) {
+	p.attempts++
+	id := fmt.Sprintf("s%d", p.attempts)
+	p.calls = append(p.calls, "create "+id)
+	return id, nil
+}
+
+func (p *attemptProvider) InspectService(_ context.Context, id string) (*domain.Service, error) {
+	return &domain.Service{ID: id}, nil
+}
+
+func (p *attemptProvider) ListTasks(context.Context, domain.TaskListOptions) ([]domain.Task, error) {
+	return []domain.Task{{Status: domain.TaskStatus{
+		State:           domain.TaskStateComplete,
+		ContainerStatus: &domain.ContainerStatus{ExitCode: p.exitCode()},
+	}}}, nil
+}
+
+func (p *attemptProvider) RemoveService(_ context.Context, id string) error {
+	p.calls = append(p.calls, "remove "+id)
+	return p.removeErr
+}
+
+// countingScript writes a shell script that prints and counts its runs in a
+// file and exits with 1 until run number 3.
+func countingScript(t *testing.T) (script, counter string) {
+	t.Helper()
+	dir := t.TempDir()
+	counter = filepath.Join(dir, "count")
+	script = "echo run >> " + counter + "; n=$(wc -l < " + counter + "); printf out%d $n; [ $n -ge 3 ]"
+	return script, counter
+}
+
+func runToEnd(t *testing.T, j Job) *Execution {
+	t.Helper()
+	s := NewScheduler(slog.New(slog.DiscardHandler))
+	require.NoError(t, s.AddJob(j))
+	require.NoError(t, s.Start())
+	t.Cleanup(func() { _ = s.StopWithTimeout(5 * time.Second) })
+	require.NoError(t, s.RunJob(context.Background(), j.GetName()))
+	last := func() *Execution { return j.(interface{ GetLastRun() *Execution }).GetLastRun() }
+	require.Eventually(t, func() bool { return last() != nil }, 10*time.Second, 5*time.Millisecond)
+	return last()
+}
+
+func retryingBareJob() BareJob {
+	return BareJob{Name: "job", Schedule: TriggeredSchedule, Command: "work", MaxRetries: 3, RetryDelayMs: 1}
+}
+
+func TestRetries_DockerJobKinds(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		job   func(p DockerProvider) Job
+		out   string
+		calls []string
+	}{
+		{"exec", func(p DockerProvider) Job {
+			return &ExecJob{BareJob: retryingBareJob(), Provider: p, Container: "c"}
+		}, "out3", nil},
+		{"run", func(p DockerProvider) Job {
+			return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+		}, "out3", []string{"create c1", "remove c1", "create c2", "remove c2", "create c3", "remove c3"}},
+		{"service", func(p DockerProvider) Job {
+			return &RunServiceJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+		}, "", []string{"create s1", "remove s1", "create s2", "remove s2", "create s3", "remove s3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := &attemptProvider{succeedAt: 3}
+			e := runToEnd(t, tt.job(p))
+			assert.False(t, e.Failed, "%v", e.Error)
+			assert.Equal(t, 3, p.attempts)
+			assert.Equal(t, tt.out, e.GetStdout())
+			assert.Equal(t, tt.calls, p.calls)
+		})
+	}
+}
+
+func TestRetries_LocalJob(t *testing.T) {
+	t.Parallel()
+	script, counter := countingScript(t)
+	j := &LocalJob{BareJob: retryingBareJob()}
+	j.Command = `sh -c "` + script + `"`
+	e := runToEnd(t, j)
+	assert.False(t, e.Failed, "%v", e.Error)
+	assert.Equal(t, "out3", e.GetStdout())
+	assertRuns(t, counter, 3)
+}
+
+func assertRuns(t *testing.T, counter string, want int) {
+	t.Helper()
+	data, err := os.ReadFile(counter)
+	require.NoError(t, err)
+	assert.Equal(t, want, strings.Count(string(data), "\n"))
+}
+
+func TestRetries_ComposeJob(t *testing.T) {
+	for _, exec := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exec=%t", exec), func(t *testing.T) {
+			script, counter := countingScript(t)
+			installFakeDocker(t, script)
+			j := newComposeCancelJob(&attemptProvider{})
+			j.BareJob = retryingBareJob()
+			j.Exec = exec
+			e := runToEnd(t, j)
+			assert.False(t, e.Failed, "%v", e.Error)
+			assert.Equal(t, "out3", e.GetStdout())
+			assertRuns(t, counter, 3)
+		})
+	}
+}
+
+// Ofelia does not know whether the work of these runs has ended, or knows that
+// it succeeded, so repeating it could run it twice.
+func TestRetries_NotWhenWorkMayContinueOrSucceeded(t *testing.T) {
+	t.Parallel()
+	lost := errors.New("connection lost")
+	run := func(p DockerProvider) Job {
+		return &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+	}
+	service := func(p DockerProvider) Job {
+		return &RunServiceJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"}
+	}
+	tests := []struct {
+		name     string
+		job      func(DockerProvider) Job
+		provider *attemptProvider
+		want     string
+	}{
+		{"run: the wait broke", run, &attemptProvider{succeedAt: 9, waitErr: lost}, "job run: waiting for container: connection lost"},
+		{"run: the container was not removed", run, &attemptProvider{succeedAt: 9, removeErr: lost}, "job run: non-zero exit code: 1"},
+		{"service: only the removal failed", service, &attemptProvider{removeErr: lost}, "job run: remove service s1: connection lost"},
+		{"service: the service was not removed", service, &attemptProvider{succeedAt: 9, removeErr: lost}, "job run: non-zero exit code: 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := runToEnd(t, tt.job(tt.provider))
+			assert.Equal(t, 1, tt.provider.attempts)
+			assert.EqualError(t, e.Error, tt.want, "the text of the error is unchanged")
+		})
+	}
+}
+
+// The CLI of a compose exec job ended by a signal says nothing about the
+// command in the container.
+func TestRetries_NotWhenComposeExecCLIWasKilled(t *testing.T) {
+	script, counter := countingScript(t)
+	installFakeDocker(t, script+"; kill -9 $$")
+	j := newComposeCancelJob(&attemptProvider{})
+	j.BareJob = retryingBareJob()
+	j.Exec = true
+	e := runToEnd(t, j)
+	assert.True(t, e.Failed)
+	assertRuns(t, counter, 1)
+}
+
+// A container that was created but not connected to its network is removed
+// before the next attempt, which needs its name.
+func TestRetries_RemoveContainerAfterFailedNetworkConnect(t *testing.T) {
+	t.Parallel()
+	p := &attemptProvider{succeedAt: 9, connectErr: errors.New("no address")}
+	j := &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Network: "n", Delete: "true"}
+	j.MaxRetries = 1
+	e := runToEnd(t, j)
+	require.ErrorIs(t, e.Error, p.connectErr)
+	assert.Equal(t, []string{"create c1", "remove c1", "create c2", "remove c2"}, p.calls)
+}
