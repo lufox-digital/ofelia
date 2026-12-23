@@ -48,6 +48,7 @@ export OFELIA_DOCKER_EVENTS=true           # Use events
 # Web UI
 export OFELIA_ENABLE_WEB=true
 export OFELIA_WEB_ADDRESS=:8081
+export OFELIA_ENABLE_METRICS=true          # /metrics on the web address, no login
 
 # pprof
 export OFELIA_ENABLE_PPROF=true
@@ -314,7 +315,7 @@ GET    /health                 # Full report, always 200 - verdict is in the bod
 GET    /healthz                # Alias of /health
 GET    /ready                  # Same report, 503 when unhealthy
 GET    /live                   # Plain-text OK, runs no checks
-GET    /metrics                # Prometheus metrics
+GET    /metrics                # Prometheus metrics, with enable-metrics only; no login
 ```
 
 ### API Usage Examples

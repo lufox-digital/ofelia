@@ -349,6 +349,17 @@ GET /ready     # readiness probe
 GET /live      # liveness probe
 ```
 
+## Metrics
+
+```http
+GET /metrics   # Prometheus text format
+```
+
+Exists only with `enable-metrics` and answers `404` otherwise. It is registered
+at the server root and needs no authentication, like `/health`, and counts
+toward the rate limit of 100 requests per minute and client IP. The metrics are
+listed in [Metrics Package](./packages/metrics.md#default-metrics).
+
 ## Errors
 
 Errors are plain-text messages with the appropriate status code:

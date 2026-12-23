@@ -101,7 +101,7 @@ no-overlap = true
 - Set `no-overlap = true` for long-running maintenance
 - Cap the command itself (e.g. `timeout 2h ...`); `max-runtime` does not apply to exec jobs
 - Schedule during low-traffic periods
-- Monitor execution time trends via metrics
+- Monitor execution time trends via the job history of the web UI or API; the Prometheus metrics are not split by job
 
 ---
 
@@ -613,7 +613,7 @@ command = /scripts/new-feature.sh --dry-run
 ### Resource Management
 ✅ Use `delete = true` for RunJobs to avoid container accumulation
 ✅ Set appropriate `history-limit` to manage memory
-✅ Monitor job execution times via Prometheus metrics
+✅ Monitor execution times across all jobs via Prometheus metrics (`enable-metrics`); times per job are in the web UI and API
 ✅ Use `volume` mounts for persistent data
 
 ### Error Handling

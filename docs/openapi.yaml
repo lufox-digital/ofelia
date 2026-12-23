@@ -298,6 +298,18 @@ paths:
       security: []
       responses:
         "200": {description: Alive}
+  /metrics:
+    get:
+      summary: Prometheus metrics; registered only with enable-metrics
+      tags: [Metrics]
+      security: []
+      responses:
+        "200":
+          description: Metrics in the Prometheus text format
+          content:
+            text/plain:
+              schema: {type: string}
+        "404": {description: Metrics are not enabled}
 
 components:
   securitySchemes:

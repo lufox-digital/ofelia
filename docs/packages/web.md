@@ -567,8 +567,8 @@ server.srv = &http.Server{
 
 ### Metrics Integration
 
-- **[Prometheus Metrics](./metrics.md)**: HTTP request metrics
-- **Endpoint**: `/metrics` for Prometheus scraping
+- **[Prometheus Metrics](./metrics.md)**: `RegisterMetricsEndpoint` adds `GET /metrics` and records every request, including those answered with 401 or 429
+- **Endpoint**: `/metrics` on the web address, only with `enable-metrics`; readable without a login and counted by the rate limiter, like `/health`
 
 ### Logging Integration
 

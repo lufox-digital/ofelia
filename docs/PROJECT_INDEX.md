@@ -9,7 +9,7 @@
 - **Multiple Job Types**: Support for RunJob, ExecJob, LocalJob, ServiceJob, and ComposeJob
 - **Dynamic Docker Integration**: Auto-discover containers via labels or events
 - **Resilient Execution**: Built-in retry logic, circuit breakers, and rate limiting
-- **Comprehensive Monitoring**: Prometheus metrics, structured logging, and health checks
+- **Comprehensive Monitoring**: Prometheus metrics (opt-in), structured logging, and health checks
 - **Web UI & API**: Interactive dashboard for job management and monitoring
 - **Security-First Design**: Input validation, token authentication, and sanitization
 
@@ -119,22 +119,24 @@ graph TD
 ## 📊 Metrics & Monitoring
 
 ### Available Metrics
+
+Served with `enable-metrics`; the [metrics package](./packages/metrics.md#default-metrics) has the full list.
+
 ```
-ofelia_jobs_total              # Total jobs executed
-ofelia_jobs_failed_total       # Failed job count
+ofelia_jobs_total              # Finished job runs, without skipped ones
+ofelia_jobs_failed_total       # Failed job runs
 ofelia_jobs_running            # Currently running jobs
 ofelia_job_duration_seconds    # Job execution duration histogram
 ofelia_docker_operations_total # Docker API operations
 ofelia_docker_errors_total     # Docker API errors
 ofelia_http_requests_total     # HTTP request count
-ofelia_circuit_breaker_*       # Circuit breaker states
 ```
 
 ### Health Endpoints
 - `/health`, `/healthz`: Full health report, always 200 — the verdict is in the body
 - `/ready`: Same report, 503 when the overall status is `unhealthy`
 - `/live`: Plain-text `OK` as long as the process serves HTTP, runs no checks
-- `/metrics`: Prometheus metrics endpoint
+- `/metrics`: Prometheus metrics, only with `enable-metrics`; readable without a login
 
 ## 🔌 API Reference
 
@@ -250,7 +252,7 @@ go test -bench=. ./core         # Run benchmarks
 `core/docker_client.go` ← `core/container_monitor.go` ← `core/runjob.go`
 
 ### Monitoring Pipeline
-`core/resilient_job.go` → `metrics/prometheus.go` ← `web/server.go`
+`core/run_metrics.go`, `core/scheduler.go`, `core/docker_sdk_provider.go`, `cli/docker_config_handler.go` → `metrics/prometheus.go` ← `web/server.go`
 
 ## 🔍 Quick Navigation
 

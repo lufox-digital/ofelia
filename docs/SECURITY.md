@@ -351,12 +351,15 @@ pull = always
   })
   ```
 
-- ✅ **Prometheus Metrics** ([metrics/prometheus.go](../metrics/prometheus.go)):
+- ✅ **Prometheus Metrics** ([metrics/prometheus.go](../metrics/prometheus.go)), off unless `enable-metrics` is set:
   ```
-  ofelia_http_requests_total{status="401"}  # Failed auth
-  ofelia_jobs_failed_total                   # Failed jobs
-  ofelia_docker_errors_total                 # Docker errors
+  ofelia_http_requests_total    # HTTP requests, not split by status
+  ofelia_jobs_failed_total      # Failed job runs
+  ofelia_docker_errors_total    # Docker errors
   ```
+  `/metrics` is readable without a login by everyone who can reach the web
+  address. It shows how many jobs run and fail and how long they take, but no
+  job names, commands, container names or other configuration values.
 
 ### A10:2021 - Server-Side Request Forgery (SSRF)
 **Protection**: Trust-the-config model with optional host whitelist
