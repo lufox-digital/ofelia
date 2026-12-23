@@ -1130,7 +1130,8 @@ project have no retry options.
   its slot of `max-concurrent-jobs`.
 - `max-runtime` bounds the whole run, not each attempt. When it is reached, also
   during a wait, the run fails and no attempt follows.
-- Dependent jobs start after the last attempt.
+- [Dependent jobs](#job-dependencies) start after the last attempt, and its result
+  decides which.
 - Stopping Ofelia, or a reload that changes or removes the job, ends a wait at
   once. The run then counts as failed, and the retry is not made up for later.
   Disabling the job does not end a run, and so does not end its retries.
@@ -1175,14 +1176,14 @@ container = postgres
 command = /scripts/init-db.sh
 
 [job-exec "backup-database"]
-schedule = @daily
+schedule = @triggered
 container = postgres
 command = /scripts/backup.sh
-# Wait for init-database to complete first
+# Run after init-database succeeded
 depends-on = init-database
 
 [job-exec "process-data"]
-schedule = @daily
+schedule = @triggered
 container = worker
 command = /scripts/process.sh
 # Multiple dependencies (use multiple lines)
@@ -1204,8 +1205,8 @@ container = notifier
 command = /scripts/failure-alert.sh
 ```
 
-> **Note**: Jobs triggered only via `on-success` or `on-failure` should use `@triggered` (or aliases `@manual`/`@none`).
-> These jobs are registered but not scheduled in cron - they only run when triggered by another job or manually.
+> **Note**: A job that runs only after another one, through `depends-on`, `on-success` or `on-failure`, should use `@triggered` (or aliases `@manual`/`@none`).
+> It is registered but not scheduled in cron - it only runs when triggered by another job or manually. A job with a schedule of its own also runs at those times, without waiting for the jobs in its `depends-on`.
 
 ### Dependency Options
 
@@ -1214,6 +1215,21 @@ command = /scripts/failure-alert.sh
 | `depends-on` | Jobs that must complete successfully before this job runs | `depends-on = init-job` |
 | `on-success` | Jobs to trigger when this job completes successfully | `on-success = cleanup-job` |
 | `on-failure` | Jobs to trigger when this job fails | `on-failure = alert-job` |
+
+The result of the run decides, whether the schedule or a person started it:
+
+| Result of the run | Starts |
+|-------------------|--------|
+| Success, also of a [retry](#retrying-failed-jobs) | `on-success` jobs, and jobs that name it in `depends-on` |
+| Failure after the last retry, a timeout (`max-runtime`) or a panic | `on-failure` jobs |
+| Skipped, for example by `no-overlap` or `max-concurrent-jobs` | None |
+| Canceled because a reload changed the job | `on-failure` jobs, as the run is recorded as failed |
+| Canceled because Ofelia stops or the job was removed | None |
+
+A disabled job is not started. **A job that several others start needs all of
+them in the same chain of runs:** an alert job named in the `on-failure` of two
+jobs starts only when one run chain contains both and both fail. Give each job
+an alert job of its own, or use [webhooks](webhooks.md) for alerts.
 
 ### Docker Labels Syntax
 
@@ -1226,7 +1242,7 @@ services:
       ofelia.enabled: "true"
 
       # Main processing job
-      ofelia.job-exec.process.schedule: "@hourly"
+      ofelia.job-exec.process.schedule: "@triggered"
       ofelia.job-exec.process.command: "process.sh"
       ofelia.job-exec.process.depends-on: "setup"
       ofelia.job-exec.process.on-success: "cleanup"
@@ -1264,7 +1280,7 @@ services:
     image: myapp:latest
     labels:
       ofelia.enabled: "true"
-      ofelia.job-exec.process.schedule: "@hourly"
+      ofelia.job-exec.process.schedule: "@triggered"
       ofelia.job-exec.process.command: "process.sh"
       ofelia.job-exec.process.depends-on: "database.backup"  # Wait for database backup
       ofelia.job-exec.notify.schedule: "@triggered"

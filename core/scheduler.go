@@ -216,7 +216,7 @@ func newSchedulerInternal(
 	cronOpts := []cron.Option{
 		cron.WithParser(parser),
 		cron.WithLogger(cronUtils),
-		cron.WithChain(cron.Recover(cronUtils), concurrencyWrapper),
+		cron.WithChain(reportWorkflowResult, cron.Recover(cronUtils), concurrencyWrapper),
 		cron.WithCapacity(64), // pre-allocate for typical workloads
 	}
 
@@ -230,7 +230,8 @@ func newSchedulerInternal(
 				metricsRecorder.RecordJobStart(name)
 			},
 			OnJobComplete: func(_ cron.EntryID, name string, duration time.Duration, recovered any) {
-				metricsRecorder.RecordJobComplete(name, duration.Seconds(), recovered != nil)
+				panicked := recovered != nil && recovered != any(errWorkflowRunFailed)
+				metricsRecorder.RecordJobComplete(name, duration.Seconds(), panicked)
 			},
 			OnSchedule: func(_ cron.EntryID, name string, _ time.Time) {
 				metricsRecorder.RecordJobScheduled(name)
@@ -1569,6 +1570,7 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			w.s.Logger.Error("Job panicked", "job", w.j.GetName(), "recover", r)
+			setWorkflowResult(ctx, cron.ResultFailure)
 		}
 	}()
 
@@ -1652,6 +1654,7 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 
 	w.stop(jctx, err)
 	returned = true
+	setWorkflowResult(ctx, workflowResult(jctx.Execution))
 
 	if durableRun {
 		outcome = runOutcome(ctx, err, jctx.Execution)
