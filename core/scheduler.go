@@ -63,8 +63,14 @@ type Scheduler struct {
 	concurrencySem    *concurrencySemaphore // go-cron middleware semaphore
 	retryExecutor     *RetryExecutor
 	jobsByName        map[string]Job
+	// links holds the links between jobs that go-cron has, refusedLinks the
+	// errors of the others; see relink. linkMu guards them and
+	// dependenciesWired, and is taken after regMu and before mu.
+	linkMu       sync.Mutex
+	links        []dependencyEdge
+	refusedLinks map[string]bool
 	// dependenciesWired is set once Start wired the dependencies of the jobs
-	// added before it. Guarded by mu.
+	// added before it.
 	dependenciesWired bool
 	disabledNames     map[string]struct{}
 	// unschedulable records jobs the scheduler refused, keyed by name with the
@@ -483,7 +489,13 @@ func entryOptions(j Job, disabled, runImmediately bool, tags []string) []cron.Jo
 // until addJob linked j to its dependent jobs. Before the scheduler runs, Start
 // links all jobs first.
 func (s *Scheduler) startsAfterLinking(j Job) bool {
-	return j.ShouldRunOnStartup() && s.cron.IsRunning() && len(s.dependencyLinks(j)) > 0
+	if !j.ShouldRunOnStartup() || !s.cron.IsRunning() {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.ContainsFunc(collectDependencyEdges(append(slices.Clone(s.Jobs), j), slog.New(slog.DiscardHandler)),
+		func(e dependencyEdge) bool { return e.parent == j.GetName() })
 }
 
 // startLinkedJob starts the run-on-startup run of a job that addJob linked to
@@ -550,7 +562,9 @@ func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
 	// would stay degraded until a restart.
 	delete(s.unschedulable, j.GetName())
 	s.mu.Unlock()
-	s.linkDependencies(j)
+	s.linkMu.Lock()
+	s.relinkRunning()
+	s.linkMu.Unlock()
 	if startAfterLinking {
 		s.startLinkedJob(j.GetName(), id)
 	}
@@ -605,6 +619,9 @@ func (s *Scheduler) RemoveJob(j Job) error {
 	// but that has not reached the gate yet is then refused instead of
 	// starting after the removal returned.
 	s.gate.retire(name)
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	s.unlink(name)
 	s.cron.RemoveByName(name)
 	s.mu.Lock()
 	// By name: the cron entry of the name is gone, and UpdateJob may have
@@ -622,6 +639,7 @@ func (s *Scheduler) RemoveJob(j Job) error {
 	delete(s.disabledNames, j.GetName())
 	s.Removed = append(s.Removed, j)
 	s.mu.Unlock()
+	s.relinkRunning()
 	return nil
 }
 
@@ -639,11 +657,14 @@ func (s *Scheduler) RemoveJobsByTag(tag string) int {
 		s.gate.retire(entry.Name)
 	}
 
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
 	// Remove from cron using O(1) tag removal
 	count := s.cron.RemoveByTag(tag)
 	s.regMu.Unlock()
 
 	// Update our internal state
+	defer s.relinkRunning()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -698,6 +719,7 @@ func (s *Scheduler) GetJobsByTag(tag string) []Job {
 // Starting an already-running scheduler is handled by go-cron and does not
 // double-start the loop.
 func (s *Scheduler) Start() error {
+	s.linkMu.Lock()
 	s.mu.Lock()
 
 	// Build job name lookup map
@@ -710,16 +732,17 @@ func (s *Scheduler) Start() error {
 	// addJob links the jobs that are added from now on.
 	s.dependenciesWired = true
 	//
-	// BuildWorkflowDependencies errors are non-fatal: jobs without dependencies
+	// Link errors are non-fatal: jobs without dependencies
 	// continue to run on their cron schedule even if DAG wiring fails.
 	// This prevents a misconfigured dependency from taking down all scheduling.
-	if err := BuildWorkflowDependencies(s.cron, s.Jobs, s.Logger); err != nil {
+	if err := s.relink(s.Jobs); err != nil {
 		s.Logger.Error(fmt.Sprintf("Failed to build workflow dependencies: %v. "+
 			"The other dependencies work; a missing job is linked when it is registered", err))
 	}
 
 	jobs := slices.Clone(s.Jobs)
 	s.mu.Unlock()
+	s.linkMu.Unlock()
 	s.renewWatchers()
 
 	// Jobs with durable schedule state are evaluated against their records
@@ -1120,6 +1143,9 @@ func (s *Scheduler) UpdateJob(name string, newSchedule string, newJob Job) error
 	if err := s.applyUpdatedJob(name, newJob); err != nil {
 		return err
 	}
+	s.linkMu.Lock()
+	s.relinkRunning()
+	s.linkMu.Unlock()
 
 	s.Logger.Info(fmt.Sprintf("Job updated %q - %q", name, newSchedule))
 	return nil

@@ -179,7 +179,7 @@ func TestWorkflow_CanceledRun(t *testing.T) {
 		{"replacement", func(t *testing.T, f *workflowFixture) {
 			t.Helper()
 			next := newAttemptJob(0, func(*Context, int) error { return nil })
-			next.Name = "parent"
+			next.Name, next.OnSuccess, next.OnFailure = "parent", f.parent.OnSuccess, f.parent.OnFailure
 			require.NoError(t, f.UpdateJob("parent", TriggeredSchedule, next))
 		}, 1},
 	}

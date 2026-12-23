@@ -170,3 +170,56 @@ func TestLabelReload_KeepsDependentJobs(t *testing.T) {
 	require.NoError(t, cfg.sh.RunJob(context.Background(), "parent"))
 	require.Eventually(t, func() bool { return fileExists(alert) }, 5*time.Second, 10*time.Millisecond)
 }
+
+// A container label that closes a circle with links of the INI file loses its
+// own link, whatever the names are: at the start, while Ofelia runs and after a
+// reload.
+func TestCircle_LabelLosesItsOwnLink(t *testing.T) {
+	t.Parallel()
+	skipWithoutUnixTools(t)
+	for i := range 6 {
+		label, parent := "a-label", "z-parent"
+		if i%2 == 1 {
+			label, parent = "z-label", "a-parent"
+		}
+		when := []string{"start", "runtime", "reload"}[i/2]
+		t.Run(when+" "+label, func(t *testing.T) {
+			t.Parallel()
+			f := &reloadFixture{dir: t.TempDir()}
+			content := func(dir string) string {
+				return "[global]\nallow-host-jobs-from-labels = true\n[job-local \"" + parent + "\"]\nschedule = @triggered\ncommand = false\ndir = " +
+					dir + "\non-failure = m-alert\n[job-local \"m-alert\"]\nschedule = @triggered\ncommand = touch " + f.alert() + "\n"
+			}
+			f.ini = writeFile(t, f.dir, "ofelia.ini", content("/"))
+			f.config = prepareReload(t, f.ini)
+			f.config.registerAllJobs()
+			labels := func() {
+				f.config.dockerContainersUpdate([]DockerContainerInfo{{
+					Name: "other", State: domain.ContainerState{Running: true}, Labels: map[string]string{
+						requiredLabel: "true",
+						serviceLabel:  "true",
+						labelPrefix + ".job-local." + label + ".schedule":   "@triggered",
+						labelPrefix + ".job-local." + label + ".command":    "true",
+						labelPrefix + ".job-local." + label + ".depends-on": "m-alert",
+						labelPrefix + ".job-local." + label + ".on-success": parent,
+					},
+				}})
+				require.Len(t, f.config.LocalJobs, 3)
+			}
+			if when == "start" {
+				labels()
+			}
+			startScheduler(t, f.config)
+			if when != "start" {
+				labels()
+			}
+			if when == "reload" {
+				old := f.config.sh.GetAnyJob(parent)
+				f.reload(t, content("/tmp"))
+				require.NotSame(t, old, f.config.sh.GetAnyJob(parent), "the job was replaced")
+			}
+			require.NoError(t, f.config.sh.RunJob(context.Background(), parent))
+			require.Eventually(t, func() bool { return fileExists(f.alert()) }, 3*time.Second, 10*time.Millisecond)
+		})
+	}
+}

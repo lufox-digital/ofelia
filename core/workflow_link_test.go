@@ -44,7 +44,7 @@ func TestAddJob_WarnsAboutCircularDependency(t *testing.T) {
 	t.Cleanup(func() { _ = s.StopWithTimeout(5 * time.Second) })
 	require.NoError(t, s.AddJob(b))
 	assert.True(t, handler.HasWarning("is not linked"))
-	assert.Len(t, s.cron.DependenciesByName("a"), 1)
+	assert.Len(t, s.cron.DependenciesByName("b"), 1)
 }
 
 // A named job that is not registered yet is linked when it is added, and its
