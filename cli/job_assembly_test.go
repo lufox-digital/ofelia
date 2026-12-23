@@ -152,12 +152,12 @@ func TestAssembleJob(t *testing.T) {
 			cfg := assemblyConfig(t)
 			j := k.new()
 			cfg.assembleJob("job1", j)
-			mail, save := j.notificationConfigs()
-			assert.Equal(t, "/var/log/ofelia", save.SaveFolder)
-			assert.Same(t, cfg.notificationDedup, mail.Dedup)
+			settings := j.middlewareConfigs()
+			assert.Equal(t, "/var/log/ofelia", settings.Save.SaveFolder)
+			assert.Same(t, cfg.notificationDedup, settings.Mail.Dedup)
 
 			own := k.new()
-			_, ownSave := own.notificationConfigs()
+			ownSave := own.middlewareConfigs().Save
 			ownSave.SaveFolder = "/srv/own"
 			cfg.assembleJob("job2", own)
 			assert.Equal(t, "/srv/own", ownSave.SaveFolder, "a job's own setting wins")

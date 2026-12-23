@@ -9,7 +9,6 @@ import (
 	defaults "github.com/creasty/defaults"
 
 	"github.com/netresearch/ofelia/core"
-	"github.com/netresearch/ofelia/middlewares"
 )
 
 // assembleJob turns a job definition into a job: it applies Ofelia's
@@ -46,9 +45,9 @@ func (c *Config) assembleJob(name string, j jobConfig) error {
 	default:
 		panic(fmt.Sprintf("assembleJob: unknown job config type %T", j))
 	}
-	mail, save := j.notificationConfigs()
-	c.mergeNotificationDefaults(mail, save)
-	c.injectDedup(mail)
+	cfg := j.middlewareConfigs()
+	c.mergeNotificationDefaults(cfg.Mail, cfg.Save)
+	c.injectDedup(cfg.Mail)
 	if v, ok := j.(validatable); ok {
 		if err := v.Validate(); err != nil {
 			return fmt.Errorf("invalid job configuration: %w", err)
@@ -72,28 +71,28 @@ func assembleAs[J jobConfig](c *Config) func(string, J) error {
 	return func(name string, j J) error { return c.assembleJob(name, j) }
 }
 
-// notificationConfigs returns the job's own mail and save settings,
-// the fields that inherit from [global] when the job leaves them empty.
-func (c *ExecJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.MailConfig, &c.SaveConfig
+// middlewareConfigs returns the job's own overlap, save and mail settings. An
+// empty save or mail setting inherits from [global].
+func (c *ExecJobConfig) middlewareConfigs() jobMiddlewareConfigs {
+	return jobMiddlewareConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig}
 }
 
-// notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *RunJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.MailConfig, &c.SaveConfig
+// middlewareConfigs: see ExecJobConfig.middlewareConfigs.
+func (c *RunJobConfig) middlewareConfigs() jobMiddlewareConfigs {
+	return jobMiddlewareConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig}
 }
 
-// notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *RunServiceConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.MailConfig, &c.SaveConfig
+// middlewareConfigs: see ExecJobConfig.middlewareConfigs.
+func (c *RunServiceConfig) middlewareConfigs() jobMiddlewareConfigs {
+	return jobMiddlewareConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig}
 }
 
-// notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *LocalJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.MailConfig, &c.SaveConfig
+// middlewareConfigs: see ExecJobConfig.middlewareConfigs.
+func (c *LocalJobConfig) middlewareConfigs() jobMiddlewareConfigs {
+	return jobMiddlewareConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig}
 }
 
-// notificationConfigs: see ExecJobConfig.notificationConfigs.
-func (c *ComposeJobConfig) notificationConfigs() (*middlewares.MailConfig, *middlewares.SaveConfig) {
-	return &c.MailConfig, &c.SaveConfig
+// middlewareConfigs: see ExecJobConfig.middlewareConfigs.
+func (c *ComposeJobConfig) middlewareConfigs() jobMiddlewareConfigs {
+	return jobMiddlewareConfigs{&c.OverlapConfig, &c.SaveConfig, &c.MailConfig}
 }

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 
@@ -161,6 +162,19 @@ type MailConfig struct {
 
 	// subjectTemplate is parsed from EmailSubject (internal, set by NewMail)
 	subjectTemplate *template.Template
+}
+
+// SameMailSettings reports whether a and b configure the same mails. The
+// parsed subject is left out, because it follows from EmailSubject. Dedup is
+// compared by identity: it is shared, and changes while jobs run.
+func SameMailSettings(a, b *MailConfig) bool {
+	if a.Dedup != b.Dedup {
+		return false
+	}
+	x, y := *a, *b
+	x.Dedup, y.Dedup = nil, nil
+	x.subjectTemplate, y.subjectTemplate = nil, nil
+	return reflect.DeepEqual(x, y)
 }
 
 // NewMail returns a Mail middleware if the given configuration has a delivery

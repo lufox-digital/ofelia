@@ -45,15 +45,10 @@ import (
 //
 // mergeNotificationDefaults (cli/config.go) copies c.Global.MailConfig /
 // SaveConfig into per-job middleware configs at job-prep time.
-// Once copied, the job's field is non-zero and will not re-inherit on a
-// subsequent global label change. applyAllowListedGlobals therefore makes
-// the new global values visible to (a) NEW jobs created in the same
-// reconcile pass and (b) EXISTING jobs that change for any other reason.
-// Already-running jobs whose own labels are unchanged keep their stale
-// inherited values until the daemon restarts. This matches the existing
-// behavior of the INI live-reload path (cli/config.go::iniConfigUpdate
-// "globalChanged" branch) — closing the per-job inheritance gap is out of
-// scope for #652 and tracked separately.
+// A container event assembles the label jobs again, so applyAllowListedGlobals
+// makes the new global values visible to them. INI jobs and jobs from the web
+// API are not assembled there: INI jobs get the values with the next reload
+// of the INI file, which assembles them (cli/config.go::iniConfigUpdate).
 
 // mergeMailGlobals copies operator-tunable Mail globals from src into dst.
 // Returns true when any field was overwritten. Split into per-section

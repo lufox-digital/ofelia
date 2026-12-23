@@ -210,12 +210,13 @@ func applyWebhookINIInts(section *ini.Section, config *middlewares.WebhookConfig
 type JobWebhookConfig struct {
 	// Webhooks is a comma-separated list of webhook names for this job
 	Webhooks string `gcfg:"webhooks" mapstructure:"webhooks"`
-	// mu guards Webhooks of a registered job: a reload changes it while a run
-	// that ends may encode the job.
+	// mu guards Webhooks and the other middleware settings of a registered
+	// job: a reload changes them while a run that ends may encode the job.
 	mu sync.RWMutex
 }
 
-// RLock takes the read lock of the job's webhooks, for encoding the job.
+// RLock takes the read lock of the job's middleware settings, for encoding the
+// job.
 func (c *JobWebhookConfig) RLock() { c.mu.RLock() }
 
 // RUnlock releases the read lock RLock took.
