@@ -6,6 +6,7 @@ package cli
 import (
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -148,6 +149,80 @@ func TestValidateExecute_SeparatesToleratedErrors(t *testing.T) {
 	assert.NotContains(t, lineWith(t, err, "\"late\".Schedule"), tolerated)
 }
 
+// The daemon schedules these jobs, but every run fails, whatever the host and
+// the containers look like. validate reports the reason and tolerates no error
+// of such a job.
+func TestValidateExecute_JobsWhoseEveryRunFails(t *testing.T) {
+	t.Parallel()
+	const compose = "[job-compose \"job\"]\nschedule = @daily\nservice = db\nfile = compose.yml\ncommand = "
+	for name, tc := range map[string]struct{ body, reason string }{
+		"compose pipe":   {compose + "sh -c \"pg_dump shop | gzip\"\n", "dangerous pattern"},
+		"compose dots":   {compose + "cat ../../x\n", "dangerous pattern"},
+		"run image":      {"[job-run \"job\"]\nschedule = @daily\nimage = Alpine:latest\n", "must be lowercase"},
+		"service image":  {"[job-service-run \"job\"]\nschedule = @daily\nimage = Alpine:latest\n", "must be lowercase"},
+		"service volume": {"[job-service-run \"job\"]\nschedule = @daily\nimage = alpine\nvolume = /data\n", "invalid volume"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validateText(t, tc.body)
+			line := lineWith(t, err, "every run")
+			assert.Contains(t, line, "\"job\"")
+			assert.Contains(t, line, tc.reason)
+			assert.NotContains(t, err.Error(), tolerated)
+			require.NotErrorIs(t, err, ErrJobDefinitionInvalid)
+
+			logger := test.NewTestLogger()
+			conf, err := BuildFromString(tc.body, logger)
+			require.NoError(t, err)
+			conf.sh = core.NewScheduler(logger)
+			conf.registerAllJobs()
+			assert.Equal(t, 1, registeredJobCount(conf.sh), "the daemon schedules the job")
+		})
+	}
+}
+
+// These jobs run, so an error that only strict validation finds is tolerated,
+// and a job without one is not reported.
+func TestValidateExecute_JobsWhoseRunsCanSucceed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ body, finding string }{
+		"compose command":              {"[job-compose \"job\"]\nschedule = @daily\nservice = db\ncommand = curl example.com\n", "Command"},
+		"image Docker accepts":         {"[job-run \"job\"]\nschedule = @daily\nimage = my__app\n", "Image"},
+		"image that is not used":       {"[job-run \"job\"]\nschedule = @daily\ncontainer = c\nimage = Alpine\n", "Image"},
+		"exec command with a pipe":     {"[job-exec \"job\"]\nschedule = @daily\ncontainer = c\ncommand = sh -c \"a | b\"\n", "Command"},
+		"service with a named volume":  {"[job-service-run \"job\"]\nschedule = @daily\nimage = alpine\nvolume = data:/data:ro\n", ""},
+		"image with registry and hash": {"[job-run \"job\"]\nschedule = @daily\nimage = localhost:5000/a/b@sha256:" + strings.Repeat("a", 64) + "\n", ""},
+		"image ID":                     {"[job-run \"job\"]\nschedule = @daily\nimage = " + strings.Repeat("a", 64) + "\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validateText(t, tc.body)
+			if tc.finding == "" {
+				require.NoError(t, err)
+				return
+			}
+			assert.Contains(t, lineWith(t, err, "\"job\"."+tc.finding), tolerated)
+			assert.NotContains(t, err.Error(), "every run")
+		})
+	}
+}
+
+// main reads the log level only from a config that is one file. For a glob
+// pattern the daemon starts and uses the default level.
+func TestValidateExecute_LogLevelOfAGlobConfig(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "a.ini", "[global]\nlog-level = loud\n")
+	validate := func(level string) error {
+		return (&ValidateCommand{
+			ConfigFile: filepath.Join(dir, "*.ini"), LogLevel: level, Logger: test.NewTestLogger(), LevelVar: &slog.LevelVar{},
+		}).Execute(nil)
+	}
+	assert.Contains(t, lineWith(t, validate(""), "'log-level'"), tolerated)
+	assert.Contains(t, lineWith(t, validate("info"), "'log-level'"), tolerated, "a flag sets a valid level")
+	assert.NotContains(t, validate("loud").Error(), tolerated)
+}
+
 // A [global] setting does not keep a job from running, but a server that is
 // enabled and cannot start keeps the daemon from starting.
 func TestValidateExecute_GlobalSettingsTheDaemonTolerates(t *testing.T) {
@@ -157,7 +232,7 @@ func TestValidateExecute_GlobalSettingsTheDaemonTolerates(t *testing.T) {
 		global, finding string
 		tolerated       bool
 	}{
-		"unknown log level":              {"log-level = loud\n", "log-level", false},
+		"unknown log level":              {"log-level = loud\n", "log-level", true},
 		"unknown label scope":            {"job-exec-label-scope = all\n", "job-exec-label-scope", true},
 		"web address, web off":           {"web-address = nowhere\n", "web-address", true},
 		"web address, web on":            {"web-address = nowhere\nenable-web = true\n", "web-address", false},

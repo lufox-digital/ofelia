@@ -1460,12 +1460,13 @@ says what the daemon does with the errors in it:
 
 | Line starts with | What the daemon does |
 | --- | --- |
-| `invalid log level configuration` | It does not start |
+| `invalid log level configuration` | It does not start. With a glob pattern as `--config` it starts with the default level, and the error is listed as tolerated |
 | `compose projects rejected` | It schedules none of the jobs of these projects |
 | `jobs that cannot run` | It leaves these jobs out and runs the others |
+| `jobs of which every run fails` | It schedules the jobs, but refuses each run, or Docker does: a `job-compose` command with a shell operator such as `\|`, an image name that Docker does not accept, or a malformed `volume` of a `job-service-run` |
 | `configuration validation failed (enable-strict-validation is on, …)` | It loads nothing from the file |
-| `configuration validation failed (the job does not run, …)` | It leaves the job out, or does not start because a server it needs cannot start |
-| `configuration validation failed (tolerated by the daemon …)` | It ignores the error and runs the job |
+| `configuration validation failed (the job does not run …)` | It leaves the job out, every run of the job fails, or it does not start |
+| `configuration validation failed (tolerated by the daemon …)` | It ignores the error and schedules the job; a run can still fail because of the error |
 
 The command reads the file only. It does not know the flags and `OFELIA_*` variables that
 the daemon is started with, except `--state-file`.
