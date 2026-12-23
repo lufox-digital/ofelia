@@ -268,7 +268,23 @@ func (s *Scheduler) relink(jobs []Job) error {
 	for _, e := range links {
 		wanted[e] = true
 	}
+	replaced := map[[2]string]bool{}
+	for _, e := range s.links {
+		held[e] = true
+		if !wanted[e] {
+			replaced[[2]string{e.child, e.parent}] = true
+		}
+	}
+	// A job must not lose a parent before it has the new one, or the end of
+	// another parent could start it in between. Links that close a circle with an
+	// old one, or that replace the condition of a pair, follow below.
+	for _, e := range links {
+		if e.required && !held[e] && !replaced[[2]string{e.child, e.parent}] {
+			_ = s.cron.AddDependencyByName(e.child, e.parent, e.condition)
+		}
+	}
 	s.unwire(func(e dependencyEdge) bool { return !wanted[e] })
+	clear(held)
 	for _, e := range s.links {
 		held[e] = true
 	}
