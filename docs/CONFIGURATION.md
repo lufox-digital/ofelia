@@ -1226,9 +1226,12 @@ The result of the run decides, whether the schedule or a person started it:
 | Canceled because Ofelia stops, or because a reload changed or removed the job | None |
 
 A disabled job is not started, nor one that a reload replaces while the run is in
-progress. Later runs start the replaced job again. **A job that several others start needs all of
+progress. Later runs start the replaced job again. If a job in `depends-on` is
+missing, or the link to it would close a circle, no other job starts the waiting
+job; the log names the link at the start of Ofelia. **A job that several others start needs all of
 them in the same chain of runs:** an alert job named in the `on-failure` of two
-jobs starts only when one run chain contains both and both fail. Give each job
+jobs starts only when one run chain contains both and both fail. If a reload
+removes one of them while the chain runs, the others decide. Give each job
 an alert job of its own, or use [webhooks](webhooks.md) for alerts.
 
 ### Docker Labels Syntax
