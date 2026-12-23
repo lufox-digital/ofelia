@@ -57,6 +57,15 @@ func unreadableFile(paths []string) string {
 		if info.IsDir() {
 			return fmt.Sprintf("file %q: is a directory", path)
 		}
+		// Opening a named pipe would wait for a writer.
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		file, err := os.Open(path) // #nosec G304 -- a file the registration names, which the loader read before
+		if err != nil {
+			return fmt.Sprintf("file %q: %v", path, withoutPath(err))
+		}
+		_ = file.Close()
 	}
 	return ""
 }

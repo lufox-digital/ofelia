@@ -84,6 +84,26 @@ func TestLoad_ErrorNamesAConfiguredFile(t *testing.T) {
 	}
 }
 
+// A file without read permission is named with the reason, like a missing one.
+func TestLoad_ErrorNamesAFileWithoutReadPermission(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() <= 0 {
+		t.Skip("needs a user whom file permissions stop: not root, and not Windows")
+	}
+	dir := t.TempDir()
+	readable, locked := filepath.Join(dir, "compose.yaml"), filepath.Join(dir, "locked")
+	require.NoError(t, os.WriteFile(readable, []byte("name: shop\nservices: {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(locked, []byte("A=b\n"), 0o000))
+	for name, spec := range map[string]Spec{
+		"compose file": {Files: []string{locked}},
+		"env file":     {Files: []string{readable}, EnvFiles: []string{locked}},
+	} {
+		_, err := ComposeGoLoader{}.Load(context.Background(), spec)
+		require.ErrorIs(t, err, ErrInvalidSpec, name)
+		assert.Contains(t, err.Error(), locked+"\": permission denied", name)
+	}
+}
+
 // The error ends with a command that checks the same selection.
 func TestLoad_ErrorNamesTheCheckCommand(t *testing.T) {
 	t.Parallel()
