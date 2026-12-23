@@ -445,7 +445,7 @@ func (j *RunJob) deleteContainer(ctx context.Context) error {
 		return nil
 	}
 
-	if err := j.Provider.RemoveContainer(ctx, j.getContainerID(), false); err != nil {
+	if err := j.Provider.RemoveContainer(ctx, j.getContainerID(), false); err != nil && !domain.IsNotFound(err) {
 		return fmt.Errorf("removing container: %w", err)
 	}
 	return nil

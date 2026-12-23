@@ -359,3 +359,20 @@ func TestRetries_AfterARefusedRequest(t *testing.T) {
 		}
 	}
 }
+
+// A container that something else has removed does not run any more, so a failed
+// removal of it does not stop the retries.
+func TestRetries_AfterTheContainerIsGone(t *testing.T) {
+	t.Parallel()
+	gone := fmt.Errorf("docker: %w", &domain.ContainerNotFoundError{ID: "x"})
+	for name, p := range map[string]*attemptProvider{
+		"before the start": {startErr: gone, removeErr: gone}, "after a failed run": {succeedAt: 9, removeErr: gone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := runToEnd(t, &RunJob{BareJob: retryingBareJob(), Provider: p, Image: "i", Delete: "true"})
+			assert.True(t, e.Failed)
+			assert.Equal(t, 4, p.attempts)
+		})
+	}
+}
