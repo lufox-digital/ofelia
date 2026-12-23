@@ -69,7 +69,8 @@ update_release_notes() {
         echo -e "$new_section"
     else
         # Write updated notes to temp file
-        echo -e "${notes}${new_section}" > /tmp/release_notes.md
+        # %s keeps the notes as they are; %b expands the \n of the new section.
+        printf '%s%b\n' "$notes" "$new_section" > /tmp/release_notes.md
         gh release edit "$tag" --repo "$REPO" --notes-file /tmp/release_notes.md
         log_success "Updated release notes for ${tag}"
     fi
