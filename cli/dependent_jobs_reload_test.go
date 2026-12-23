@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,7 +42,9 @@ func fileExists(p string) bool {
 // reloadFixture is a failing job whose on-failure job creates the file alert.
 type reloadFixture struct {
 	dir, ini string
-	config   *Config
+	// shared adds a second job that names the on-failure job.
+	shared bool
+	config *Config
 }
 
 func (f *reloadFixture) alert() string { return filepath.Join(f.dir, "alert") }
@@ -49,16 +52,20 @@ func (f *reloadFixture) alert() string { return filepath.Join(f.dir, "alert") }
 // content renders the configuration. dir is a hashed setting of a local job,
 // so another one makes a reload replace the job.
 func (f *reloadFixture) content(parent, parentDir, alertDir string) string {
-	return "[job-local \"parent\"]\nschedule = @triggered\ncommand = " + parent + "\ndir = " + parentDir +
+	other := ""
+	if f.shared {
+		other = "[job-local \"other\"]\nschedule = @triggered\ncommand = true\non-failure = alert\n"
+	}
+	return other + "[job-local \"parent\"]\nschedule = @triggered\ncommand = " + parent + "\ndir = " + parentDir +
 		"\non-failure = alert\n[job-local \"alert\"]\nschedule = @triggered\ncommand = touch " + f.alert() +
 		"\ndir = " + alertDir + "\n[job-local \"dependent\"]\nschedule = @triggered\ncommand = touch " +
 		filepath.Join(f.dir, "dependent") + "\ndepends-on = parent\n"
 }
 
-func newReloadFixture(t *testing.T, parent string) *reloadFixture {
+func newReloadFixture(t *testing.T, parent string, shared bool) *reloadFixture {
 	t.Helper()
 	skipWithoutUnixTools(t)
-	f := &reloadFixture{dir: t.TempDir()}
+	f := &reloadFixture{dir: t.TempDir(), shared: shared}
 	f.ini = writeFile(t, f.dir, "ofelia.ini", f.content(parent, "/", "/"))
 	f.config = prepareReload(t, f.ini)
 	for name, j := range f.config.LocalJobs {
@@ -84,10 +91,11 @@ func TestReload_KeepsDependentJobs(t *testing.T) {
 		{"both changed", "false", "/tmp", "/tmp", "alert"},
 		{"the parent of a depends-on changed", "true", "/tmp", "/", "dependent"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for i := range 2 * len(tests) {
+		tt, shared := tests[i/2], i%2 == 1
+		t.Run(fmt.Sprintf("%s, shared=%t", tt.name, shared), func(t *testing.T) {
 			t.Parallel()
-			f := newReloadFixture(t, "false")
+			f := newReloadFixture(t, "false", shared)
 			old := f.config.sh.GetAnyJob("parent")
 			f.reload(t, f.content(tt.parent, tt.parentDir, tt.alertDir))
 			assert.Equal(t, tt.parentDir != "/", old != f.config.sh.GetAnyJob("parent"), "the job was replaced")
@@ -103,7 +111,7 @@ func TestReload_KeepsDependentJobs(t *testing.T) {
 // first run.
 func TestReload_LinksAddedJobs(t *testing.T) {
 	t.Parallel()
-	f := newReloadFixture(t, "true")
+	f := newReloadFixture(t, "true", false)
 	added := filepath.Join(f.dir, "added")
 	f.reload(t, f.content("true", "/", "/")+"[job-local \"new\"]\nschedule = @triggered\nrun-on-startup = true\n"+
 		"command = false\non-failure = new-alert\n[job-local \"new-alert\"]\nschedule = @triggered\ncommand = touch "+added+"\n")
@@ -117,8 +125,9 @@ func TestReload_LinksAddedJobs(t *testing.T) {
 // no dependent job.
 func TestReload_CanceledRunStartsNoDependentJob(t *testing.T) {
 	t.Parallel()
-	for _, remove := range []bool{false, true} {
-		f := newReloadFixture(t, "sleep 30")
+	for i := range 4 {
+		remove, shared := i/2 == 1, i%2 == 1
+		f := newReloadFixture(t, "sleep 30", shared)
 		parent := f.config.sh.GetAnyJob("parent")
 		require.NoError(t, f.config.sh.RunJob(context.Background(), "parent"))
 		require.Eventually(t, func() bool { return parent.Running() == 1 }, 5*time.Second, time.Millisecond)
@@ -169,6 +178,70 @@ func TestLabelReload_KeepsDependentJobs(t *testing.T) {
 
 	require.NoError(t, cfg.sh.RunJob(context.Background(), "parent"))
 	require.Eventually(t, func() bool { return fileExists(alert) }, 5*time.Second, 10*time.Millisecond)
+}
+
+// A run finds its on-failure job by name when it ends, so a job that a reload
+// replaced in the meantime starts.
+func TestReload_ReplacedOnFailureJobStartsAfterARunInProgress(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		f := newReloadFixture(t, "false", shared)
+		wait := filepath.Join(f.dir, "end")
+		parent := "sh -c \"while [ ! -e " + wait + " ]; do sleep 0.05; done; false\""
+		f.reload(t, f.content(parent, "/", "/"))
+		running := f.config.sh.GetAnyJob("parent")
+		require.NoError(t, f.config.sh.RunJob(context.Background(), "parent"))
+		require.Eventually(t, func() bool { return running.Running() == 1 }, 5*time.Second, time.Millisecond)
+
+		old := f.config.sh.GetAnyJob("alert")
+		touchFile(t, f.ini, f.content(parent, "/", "/tmp"), 2*time.Minute)
+		require.NoError(t, f.config.iniConfigUpdate())
+		require.NotSame(t, old, f.config.sh.GetAnyJob("alert"), "the job was replaced")
+		require.NoError(t, os.WriteFile(wait, nil, 0o600))
+		require.Eventually(t, func() bool { return fileExists(f.alert()) }, 5*time.Second, 10*time.Millisecond, "shared=%t", shared)
+	}
+}
+
+// Two jobs that fail together start a no-overlap job twice. The second start is
+// a skipped run in the history, and the log names a job behind it.
+func TestSharedOnFailureJob_WithNoOverlap(t *testing.T) {
+	t.Parallel()
+	skipWithoutUnixTools(t)
+	logger, handler := test.NewTestLoggerWithHandler()
+	c, err := BuildFromString("[job-local \"a\"]\nschedule = @triggered\ncommand = false\non-failure = alert\n"+
+		"[job-local \"b\"]\nschedule = @triggered\ncommand = false\non-failure = alert\n"+
+		"[job-local \"alert\"]\nschedule = @triggered\ncommand = sleep 1\nno-overlap = true\n", logger)
+	require.NoError(t, err)
+	c.dockerHandler = &DockerHandler{}
+	c.sh = core.NewScheduler(logger)
+	c.buildSchedulerMiddlewares(c.sh)
+	c.registerAllJobs()
+	startScheduler(t, c)
+
+	require.NoError(t, c.sh.RunJob(context.Background(), "a"))
+	require.NoError(t, c.sh.RunJob(context.Background(), "b"))
+	alert := c.LocalJobs["alert"]
+	require.Eventually(t, func() bool { return len(alert.GetHistory()) == 2 }, 10*time.Second, 10*time.Millisecond)
+	skipped := 0
+	for _, e := range alert.GetHistory() {
+		if e.Skipped {
+			skipped++
+		}
+	}
+	assert.Equal(t, 1, skipped)
+	assert.True(t, handler.HasWarning("a run that another job started was skipped"))
+}
+
+// A job that a reload adds and that names an on-failure job which another job
+// names already takes nothing away from that other job.
+func TestReload_OnFailureJobSharedLater(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t, "false", false)
+	f.shared = true
+	f.reload(t, f.content("false", "/", "/"))
+	require.NotNil(t, f.config.sh.GetAnyJob("other"))
+	require.NoError(t, f.config.sh.RunJob(context.Background(), "parent"))
+	require.Eventually(t, func() bool { return fileExists(f.alert()) }, 5*time.Second, 10*time.Millisecond)
 }
 
 // A container label that closes a circle with links of the INI file loses its
@@ -222,4 +295,32 @@ func TestCircle_LabelLosesItsOwnLink(t *testing.T) {
 			require.Eventually(t, func() bool { return fileExists(f.alert()) }, 3*time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+// A container label that names a job of the INI file adds starts of that job. It
+// does not take the job out of a chain that another job waits for.
+func TestLabelLink_KeepsTheChainOfTheINIFile(t *testing.T) {
+	t.Parallel()
+	skipWithoutUnixTools(t)
+	f := &reloadFixture{dir: t.TempDir()}
+	job := func(name, rest string) string {
+		return "[job-local \"" + name + "\"]\nschedule = @triggered\ncommand = touch " + filepath.Join(f.dir, name) + "\n" + rest
+	}
+	f.ini = writeFile(t, f.dir, "ofelia.ini", "[global]\nallow-host-jobs-from-labels = true\n"+
+		job("first", "on-success = b\non-success = c\n")+job("b", "")+job("c", "")+job("last", "depends-on = b\ndepends-on = c\n"))
+	f.config = prepareReload(t, f.ini)
+	f.config.registerAllJobs()
+	startScheduler(t, f.config)
+	f.config.dockerContainersUpdate([]DockerContainerInfo{{
+		Name: "other", State: domain.ContainerState{Running: true}, Labels: map[string]string{
+			requiredLabel: "true",
+			serviceLabel:  "true",
+			labelPrefix + ".job-local.a-label.schedule":   "@triggered",
+			labelPrefix + ".job-local.a-label.command":    "true",
+			labelPrefix + ".job-local.a-label.on-success": "b",
+		},
+	}})
+	require.Len(t, f.config.LocalJobs, 5)
+	require.NoError(t, f.config.sh.RunJob(context.Background(), "first"))
+	require.Eventually(t, func() bool { return fileExists(filepath.Join(f.dir, "last")) }, 3*time.Second, 10*time.Millisecond)
 }

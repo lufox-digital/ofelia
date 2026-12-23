@@ -1225,14 +1225,60 @@ The result of the run decides, whether the schedule or a person started it:
 | Skipped, for example by `no-overlap` or `max-concurrent-jobs` | None |
 | Canceled because Ofelia stops, or because a reload changed or removed the job | None |
 
-A disabled job is not started, nor one that a reload replaces while the run is in
-progress. Later runs start the replaced job again. If a job in `depends-on` is
-missing, or the link to it would close a circle, no other job starts the waiting
-job; the log names the link at the start of Ofelia. **A job that several others start needs all of
-them in the same chain of runs:** an alert job named in the `on-failure` of two
-jobs starts only when one run chain contains both and both fail. If a reload
-removes one of them while the chain runs, the others decide. Give each job
-an alert job of its own, or use [webhooks](webhooks.md) for alerts.
+A disabled job is not started. If a reload replaces a job with `depends-on`, or
+one that it waits for, while the chain runs, that chain does not start the waiting
+job; later chains do.
+
+**With `on-success` and `on-failure` the naming job decides alone.** Any number of
+jobs can name one alert job in `on-failure`, and it starts after each of their
+failed runs. Two failures at the same moment start it twice. If `no-overlap` or
+`max-concurrent-jobs` refuses a start, the history shows a skipped run and the log
+names the job that failed.
+
+**`depends-on` waits for all the jobs it names.** Use it for a job that is to run
+once after several others:
+
+```ini
+[job-local "a"]
+schedule = @daily
+command = /scripts/a.sh
+on-success = b
+on-success = c
+
+[job-local "b"]
+schedule = @triggered
+command = /scripts/b.sh
+
+[job-local "c"]
+schedule = @triggered
+command = /scripts/c.sh
+
+# Once, after b and c have both succeeded. With "on-success = d" in b and in c
+# instead, d would run after each of them.
+[job-local "d"]
+schedule = @triggered
+command = /scripts/d.sh
+depends-on = b
+depends-on = c
+```
+
+The jobs in one `depends-on` have to run in one chain of runs, here the one that
+`a` begins. A job that several jobs name in `on-success` or `on-failure` belongs
+to the chain of the first of them, and to none if it has a `depends-on` as well.
+A start by another one begins a new chain. The first one is found by source (INI
+file, API, container labels) and then by name. A new job with an earlier name can
+therefore change which chain starts the jobs that wait: if `0-extra` in the INI
+file also names `b`, `d` does not run after `a`.
+
+The options start a job independently of each other. If `d` has `depends-on = x`
+and `a` has `on-success = d`, then `d` runs after `x` and also after `a`, without
+waiting for `x`.
+
+If a job in `depends-on` is missing, or the link to it would close a circle, no
+end of the other jobs in that `depends-on` starts the waiting job. The jobs that
+name it in `on-success` or `on-failure` still do. The log names a refused link.
+A circle can go over all three options; the links of the INI file come first, then
+those of the API and of container labels.
 
 ### Docker Labels Syntax
 

@@ -160,28 +160,25 @@ func TestWorkflow_DisabledDependentJob(t *testing.T) {
 	assert.Zero(t, f.onFailure.attempts.Load())
 }
 
-// The end of the daemon or the removal of the job cancels the run. Neither
-// starts the on-failure job. UpdateJob keeps the job in its workflow, and the
-// canceled run is recorded as failed, so the on-failure job starts. A reload
-// removes and adds a changed job instead.
+// The end of the daemon and the removal or replacement of the job cancel the
+// run. None of them starts the on-failure job.
 func TestWorkflow_CanceledRun(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		cancel    func(t *testing.T, f *workflowFixture)
-		onFailure int32
+		name   string
+		cancel func(t *testing.T, f *workflowFixture)
 	}{
 		{"daemon stop", func(t *testing.T, f *workflowFixture) {
 			t.Helper()
 			require.NoError(t, f.StopWithTimeout(5*time.Second))
-		}, 0},
-		{"removal", func(t *testing.T, f *workflowFixture) { t.Helper(); require.NoError(t, f.RemoveJob(f.parent)) }, 0},
+		}},
+		{"removal", func(t *testing.T, f *workflowFixture) { t.Helper(); require.NoError(t, f.RemoveJob(f.parent)) }},
 		{"replacement", func(t *testing.T, f *workflowFixture) {
 			t.Helper()
 			next := newAttemptJob(0, func(*Context, int) error { return nil })
 			next.Name, next.OnSuccess, next.OnFailure = "parent", f.parent.OnSuccess, f.parent.OnFailure
 			require.NoError(t, f.UpdateJob("parent", TriggeredSchedule, next))
-		}, 1},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -196,7 +193,7 @@ func TestWorkflow_CanceledRun(t *testing.T) {
 			<-started
 			tt.cancel(t, f)
 			f.wait(t)
-			assert.Equal(t, tt.onFailure, f.onFailure.attempts.Load())
+			assert.Zero(t, f.onFailure.attempts.Load())
 			assert.Zero(t, f.onSuccess.attempts.Load())
 			assert.Zero(t, f.after.attempts.Load())
 		})

@@ -221,7 +221,7 @@ func TestMixedDependencyTypes(t *testing.T) {
 		Name:         "job-c",
 		Schedule:     "@daily",
 		Command:      "echo C",
-		Dependencies: []string{"job-b"}, // depends-on job-b AND triggered by job-a on-success
+		Dependencies: []string{"job-b"}, // depends-on job-b, and started by job-a on-success
 	}
 
 	_ = sc.AddJob(jobA)
@@ -233,11 +233,12 @@ func TestMixedDependencyTypes(t *testing.T) {
 		t.Fatalf("BuildWorkflowDependencies failed: %v", err)
 	}
 
-	// job-c should have 2 dependencies: job-b (from depends-on) and job-a (from on-success)
+	// go-cron would wait for both, so it gets job-b (from depends-on) only; the
+	// scheduler starts job-c after job-a (from on-success).
 	entryC := sc.cron.EntryByName("job-c")
 	depsC := sc.cron.Dependencies(entryC.ID)
-	if len(depsC) != 2 {
-		t.Fatalf("job-c should have 2 dependencies, got %d", len(depsC))
+	if len(depsC) != 1 {
+		t.Fatalf("job-c should have 1 dependency, got %d", len(depsC))
 	}
 }
 

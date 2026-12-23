@@ -15,21 +15,35 @@ import (
 // go-cron takes only a panic for the failure of a job.
 var errWorkflowRunFailed = errors.New("the run of the workflow job failed")
 
-type workflowResultKey struct{}
+// workflowRun is what a run tells reportWorkflowResult through the context.
+type workflowRun struct {
+	job    *jobWrapper
+	result cron.JobResult
+}
 
-// reportWorkflowResult is the outermost wrapper of every job. It tells go-cron
-// how a run that belongs to a workflow ended, which decides the dependent jobs
-// that start: a run is skipped until setWorkflowResult says otherwise, so a
-// run that a guard refused starts none of them.
+type workflowRunKey struct{}
+
+// reportWorkflowResult is the outermost wrapper of every job. How a run ended
+// decides the dependent jobs that start: a run is skipped until
+// setWorkflowResult says otherwise, so a run that a guard refused starts none
+// of them. The wrapper starts the jobs that go-cron does not start, once the run
+// has given back its slot of the job limit, and tells go-cron the result of a run
+// that belongs to a workflow.
 func reportWorkflowResult(j cron.Job) cron.Job {
 	return cron.FuncJobWithContext(func(ctx context.Context) {
+		run := workflowRun{result: cron.ResultSkipped}
+		cron.RunJob(context.WithValue(ctx, workflowRunKey{}, &run), j)
+		if run.job != nil {
+			run.job.logSkippedStart(ctx, run.result)
+			if ctx.Err() != nil { // a canceled run starts no other job
+				run.result = cron.ResultSkipped
+			}
+			run.job.startNamedJobs(ctx, run.result)
+		}
 		if cron.WorkflowExecutionID(ctx) == "" {
-			cron.RunJob(ctx, j)
 			return
 		}
-		result := cron.ResultSkipped
-		cron.RunJob(context.WithValue(ctx, workflowResultKey{}, &result), j)
-		switch result {
+		switch run.result {
 		case cron.ResultFailure:
 			panic(errWorkflowRunFailed)
 		case cron.ResultSkipped:
@@ -39,11 +53,17 @@ func reportWorkflowResult(j cron.Job) cron.Job {
 	})
 }
 
-// setWorkflowResult records the result of the run that ctx belongs to. Outside
-// a workflow it does nothing.
+// setWorkflowResult records the result of the run that ctx belongs to.
 func setWorkflowResult(ctx context.Context, result cron.JobResult) {
-	if r, ok := ctx.Value(workflowResultKey{}).(*cron.JobResult); ok {
-		*r = result
+	if run, ok := ctx.Value(workflowRunKey{}).(*workflowRun); ok {
+		run.result = result
+	}
+}
+
+// setWorkflowJob records the job of the run that ctx belongs to.
+func setWorkflowJob(ctx context.Context, w *jobWrapper) {
+	if run, ok := ctx.Value(workflowRunKey{}).(*workflowRun); ok {
+		run.job = w
 	}
 }
 

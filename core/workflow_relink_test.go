@@ -155,7 +155,7 @@ func TestRelink_ReloadsEqualAFreshStart(t *testing.T) {
 			}
 		}
 		fresh := start(jobs)
-		if want, got := edgesOf(fresh), edgesOf(s); !slices.Equal(want, got) {
+		if want, got := edgesOf(fresh), edgesOf(s); !slices.Equal(want, got) || !slices.Equal(fresh.starts, s.starts) {
 			if differ++; differ == 1 {
 				t.Logf("case %d: after reloads %q, after a fresh start %q", i, got, want)
 			}

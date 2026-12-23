@@ -69,6 +69,16 @@ type Scheduler struct {
 	linkMu       sync.Mutex
 	links        []dependencyEdge
 	refusedLinks map[string]bool
+	// starts holds the links from on-success and on-failure, joins what
+	// warnJoins reported about them. Guarded by linkMu.
+	starts []dependencyEdge
+	joins  map[string][]string
+	// starters maps a run that startNamedJob started (startedAt) to the name of
+	// the job behind it, until the run ends.
+	starters sync.Map
+	// chains holds, per chain of runs and child, the start that go-cron is to
+	// make, see claimChainStart. Guarded by linkMu.
+	chains map[string]map[string]*chainStart
 	// dependenciesWired is set once Start wired the dependencies of the jobs
 	// added before it.
 	dependenciesWired bool
@@ -209,9 +219,10 @@ func newSchedulerInternal(
 		parser = parser.WithMinEveryInterval(minEveryInterval)
 	}
 
-	// Declare cronInstance before hooks so the OnWorkflowComplete closure
-	// can capture it by reference; the variable is assigned after cron.New().
+	// Declare cronInstance and s before hooks so the OnWorkflowComplete closure
+	// can capture them by reference; they are assigned after cron.New().
 	var cronInstance *cron.Cron
+	var s *Scheduler
 
 	// Configurable via SetMaxConcurrentJobs ([global] max-concurrent-jobs).
 	maxConcurrent := DefaultMaxConcurrentJobs
@@ -233,24 +244,27 @@ func newSchedulerInternal(
 		cronOpts = append(cronOpts, cron.WithClock(cronClock))
 	}
 
-	if metricsRecorder != nil {
-		hooks := cron.ObservabilityHooks{
-			OnJobStart: func(_ cron.EntryID, name string, _ time.Time) {
-				metricsRecorder.RecordJobStart(name)
-			},
-			OnJobComplete: func(_ cron.EntryID, name string, duration time.Duration, recovered any) {
-				panicked := recovered != nil && recovered != any(errWorkflowRunFailed)
-				metricsRecorder.RecordJobComplete(name, duration.Seconds(), panicked)
-			},
-			OnSchedule: func(_ cron.EntryID, name string, _ time.Time) {
-				metricsRecorder.RecordJobScheduled(name)
-			},
-			OnWorkflowComplete: func(_ string, rootID cron.EntryID, results map[cron.EntryID]cron.JobResult) {
+	hooks := cron.ObservabilityHooks{
+		OnWorkflowComplete: func(id string, rootID cron.EntryID, results map[cron.EntryID]cron.JobResult) {
+			s.settleChain(id)
+			if metricsRecorder != nil {
 				recordWorkflowMetrics(cronInstance, metricsRecorder, rootID, results)
-			},
-		}
-		cronOpts = append(cronOpts, cron.WithObservability(hooks))
+			}
+		},
 	}
+	if metricsRecorder != nil {
+		hooks.OnJobStart = func(_ cron.EntryID, name string, _ time.Time) {
+			metricsRecorder.RecordJobStart(name)
+		}
+		hooks.OnJobComplete = func(_ cron.EntryID, name string, duration time.Duration, recovered any) {
+			panicked := recovered != nil && recovered != any(errWorkflowRunFailed)
+			metricsRecorder.RecordJobComplete(name, duration.Seconds(), panicked)
+		}
+		hooks.OnSchedule = func(_ cron.EntryID, name string, _ time.Time) {
+			metricsRecorder.RecordJobScheduled(name)
+		}
+	}
+	cronOpts = append(cronOpts, cron.WithObservability(hooks))
 
 	cronInstance = cron.New(cronOpts...)
 
@@ -259,13 +273,14 @@ func newSchedulerInternal(
 		clock = cronClock.FakeClock
 	}
 
-	s := &Scheduler{
+	s = &Scheduler{
 		Logger:            l,
 		cron:              cronInstance,
 		maxConcurrentJobs: maxConcurrent,
 		concurrencySem:    sem,
 		retryExecutor:     NewRetryExecutor(l),
 		jobsByName:        make(map[string]Job),
+		chains:            make(map[string]map[string]*chainStart),
 		disabledNames:     make(map[string]struct{}),
 		metricsRecorder:   metricsRecorder,
 		clock:             clock,
@@ -316,6 +331,12 @@ func (m *maxConcurrentSkipJob) Run() {
 // available, the invocation is skipped and recorded as a skipped run of the
 // job (jobWrapper.skipOverLimit).
 func (m *maxConcurrentSkipJob) RunWithContext(ctx context.Context) {
+	if w, ok := m.inner.(*jobWrapper); ok {
+		if !w.admitChainRun(ctx) {
+			return
+		}
+		setWorkflowJob(ctx, w)
+	}
 	// A job with durable schedule state runs its per-entry check first and
 	// then waits for a slot instead of being dropped here (ADR-005).
 	if w, ok := m.inner.(*jobWrapper); ok && w.durable() {

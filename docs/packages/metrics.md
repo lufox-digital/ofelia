@@ -114,7 +114,7 @@ go-cron dispatches a job when it is due or triggered. Not every dispatch becomes
 
 ### Workflow Metrics
 
-Fed by jobs with dependencies (`depends-on`, `on-success`, `on-failure`).
+Fed by chains of jobs that `depends-on`, `on-success` and `on-failure` link. A job that several jobs name belongs to the chain of one of them. A start by another one begins a new chain, which counts here only if the job has dependent jobs of its own.
 
 | Metric | Type | Description |
 |--------|------|-------------|
