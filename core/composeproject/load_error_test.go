@@ -38,8 +38,8 @@ func TestLoad_ErrorsDoNotQuoteTheFiles(t *testing.T) {
 		"unknown key":      {compose: job + "    " + secret + ": 1\n", want: generic},
 		"invalid number":   {compose: job + "    mem_limit: " + secret + "\n", want: generic},
 		"no YAML":          {compose: job + "\t" + secret + ": [\n", want: generic},
-		"env_file":         {compose: job + "    env_file: job.env\n", jobEnv: "A=\"" + secret + "\n", want: "an env_file"},
-		"missing env_file": {compose: job + "    env_file: " + secret + ".env\n", want: "an env_file"},
+		"env_file":         {compose: job + "    env_file: job.env\n", jobEnv: "A=\"" + secret + "\n", want: "job \"backup\": its environment, an env_file"},
+		"missing env_file": {compose: job + "    env_file: " + secret + ".env\n", want: "job \"backup\": its environment, an env_file"},
 		"missing secret file": {
 			compose: job + "    secrets: [db]\nsecrets:\n  db:\n    file: ./" + secret + "\n",
 			want:    "snapshot secrets/db: open: no such file or directory",

@@ -14,10 +14,6 @@ import (
 	"github.com/compose-spec/compose-go/v2/template"
 )
 
-// errEnvironment marks an error of compose-go while it resolves the
-// environment and the labels of jobs and services.
-var errEnvironment = errors.New("the environment, an env_file or a label_file of a job or service is missing or not valid")
-
 // loadError returns the error for a project that does not load. The errors of
 // compose-go quote the Compose files and the env files, which can hold secrets,
 // and the error is logged. So it is never passed on: the result has a reason
@@ -44,14 +40,10 @@ func loadReason(spec Spec, err error) string {
 	if _, ok := errors.AsType[*template.InvalidTemplateError](err); ok {
 		return "a value has an invalid template"
 	}
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	if errors.Is(err, context.DeadlineExceeded) {
 		return "loading took too long"
-	case errors.Is(err, errEnvironment):
-		return errEnvironment.Error()
-	default:
-		return "the Compose files or the env files are not valid"
 	}
+	return "the Compose files or the env files are not valid"
 }
 
 // unreadableFile returns why the first of paths that cannot be read as a file

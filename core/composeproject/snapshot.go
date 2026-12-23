@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -178,27 +179,44 @@ func resolveExecutionEnvironment(project *types.Project) (*types.Project, error)
 	for name, job := range project.Jobs {
 		jobs.Services[name] = types.ServiceConfig{ContainerSpec: job.ContainerSpec}
 	}
-	jobs, err := jobs.WithServicesEnvironmentResolved(true)
+	jobs, err := resolveServices("job", jobs)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
+		return nil, err
 	}
-	jobs, err = jobs.WithServicesLabelsResolved(true)
+	project, err = resolveServices("service", project)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
-	}
-	project, err = project.WithServicesEnvironmentResolved(true)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
-	}
-	project, err = project.WithServicesLabelsResolved(true)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errEnvironment, err)
+		return nil, err
 	}
 	for name, job := range project.Jobs {
 		job.ContainerSpec = jobs.Services[name].ContainerSpec
 		project.Jobs[name] = job
 	}
 	return project, nil
+}
+
+// resolveServices resolves the environment and the labels of the services of
+// project. The error names the first service that cannot be resolved, as a kind
+// ("job" or "service"), and not the cause, because compose-go quotes the files.
+func resolveServices(kind string, project *types.Project) (*types.Project, error) {
+	resolve := func(project *types.Project) (*types.Project, error) {
+		project, err := project.WithServicesEnvironmentResolved(true)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // only tested for nil
+		}
+		return project.WithServicesLabelsResolved(true)
+	}
+	resolved, err := resolve(project)
+	if err == nil {
+		return resolved, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
+		single := &types.Project{Environment: project.Environment, Services: types.Services{name: project.Services[name]}}
+		if _, err := resolve(single); err != nil {
+			return nil, fmt.Errorf("%w: %s %q: its environment, an env_file or a label_file is missing or not valid",
+				ErrInvalidSpec, kind, name)
+		}
+	}
+	return nil, fmt.Errorf("%w: an environment, env_file or label_file of a %s is missing or not valid", ErrInvalidSpec, kind)
 }
 
 // captureFileObjects freezes selected file and environment inputs while retaining each resource's native
