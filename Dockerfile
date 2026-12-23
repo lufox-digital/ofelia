@@ -27,6 +27,7 @@ FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c
 # OCI Image Annotations
 # See: https://github.com/opencontainers/image-spec/blob/main/annotations.md
 # Dynamic labels (created, version, revision) are added by docker/metadata-action in CI
+# Renovate does not update base.name: change it together with the FROM line above.
 LABEL org.opencontainers.image.title="Ofelia" \
       org.opencontainers.image.description="A docker job scheduler (based on mcuadros/ofelia)" \
       org.opencontainers.image.url="https://github.com/lufox-digital/ofelia" \
@@ -35,7 +36,7 @@ LABEL org.opencontainers.image.title="Ofelia" \
       org.opencontainers.image.vendor="Lufox Digital GmbH" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.authors="Lufox Digital GmbH <info@lufox.de>" \
-      org.opencontainers.image.base.name="alpine:3.24"
+      org.opencontainers.image.base.name="alpine:3.25.1"
 
 # This label is required to identify container with ofelia running
 LABEL ofelia.service=true \
