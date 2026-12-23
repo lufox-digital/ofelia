@@ -4,9 +4,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	ini "gopkg.in/ini.v1"
@@ -17,7 +19,7 @@ import (
 func loadINI(data []byte) (*ini.File, error) {
 	f, err := ini.LoadSources(iniLoadOptions, data)
 	if err != nil {
-		return nil, fmt.Errorf("parse INI: %w", err)
+		return nil, parseError(err, data)
 	}
 	// The same text read without SpaceBeforeInlineComment, which the options
 	// add, tells which values are only a comment.
@@ -25,10 +27,39 @@ func loadINI(data []byte) (*ini.File, error) {
 	withoutSpaceRule.SpaceBeforeInlineComment = false
 	plain, err := ini.LoadSources(withoutSpaceRule, data)
 	if err != nil {
-		return nil, fmt.Errorf("parse INI: %w", err)
+		return nil, parseError(err, data)
 	}
 	blankCommentValues(f, plain)
 	return f, nil
+}
+
+// errParseINI reports text that is not valid INI.
+var errParseINI = errors.New("parse INI")
+
+// parseError returns err, a parse error of go-ini for data, with the number of
+// the line in place of its text: the line can hold a secret, such as a
+// password without the "=" in front of it.
+func parseError(err error, data []byte) error {
+	// "<kind>: <line>", or "<kind> from <quoted rest of the line> to <...>".
+	kind, line, found := strings.Cut(err.Error(), ": ")
+	const openQuote = "missing closing key quote"
+	if rest, ok := strings.CutPrefix(err.Error(), openQuote+" from "); ok {
+		kind, found = openQuote, true
+		quoted, _ := strconv.QuotedPrefix(rest)
+		line, _ = strconv.Unquote(quoted)
+	}
+	if !found {
+		return fmt.Errorf("%w: %w", errParseINI, err)
+	}
+	number := 0
+	for text := range strings.Lines(string(data)) {
+		number++
+		text = strings.TrimSpace(text)
+		if !strings.HasPrefix(text, "#") && !strings.HasPrefix(text, ";") && strings.HasSuffix(text, strings.TrimSpace(line)) {
+			return fmt.Errorf("%w: %s in line %d", errParseINI, kind, number)
+		}
+	}
+	return fmt.Errorf("%w: %s", errParseINI, kind)
 }
 
 // LoadINIFile parses the INI file at path as the daemon does, for a reader
