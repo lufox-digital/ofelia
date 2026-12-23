@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/netresearch/go-cron"
 )
@@ -136,4 +137,42 @@ func wireEdges(cronInstance *cron.Cron, edges []dependencyEdge, logger *slog.Log
 		logger.Info(fmt.Sprintf("Wired dependency: %s -> %s (%s)", edge.parent, edge.child, edge.condition))
 	}
 	return nil
+}
+
+// linkDependencies links a job that is added after Start to the registered jobs
+// that it names in its dependencies or that name it. go-cron drops the links of
+// a removed job, and a reload replaces a changed job by removing and adding it.
+// A named job that is not registered yet is linked when it is added.
+func (s *Scheduler) linkDependencies(j Job) {
+	s.mu.RLock()
+	wired := s.dependenciesWired
+	s.mu.RUnlock()
+	if !wired {
+		return
+	}
+	for _, edge := range s.dependencyLinks(j) {
+		if err := wireEdges(s.cron, []dependencyEdge{edge}, s.Logger); err != nil {
+			s.Logger.Warn("a dependent job is not linked and will not start",
+				"job", edge.child, "after", edge.parent, "error", err)
+		}
+	}
+}
+
+// dependencyLinks returns the dependency edges between j and the registered
+// jobs.
+func (s *Scheduler) dependencyLinks(j Job) []dependencyEdge {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	name := j.GetName()
+	jobs := []Job{j}
+	registered := map[string]bool{name: true}
+	for _, other := range s.Jobs {
+		if other.GetName() != name {
+			jobs = append(jobs, other)
+			registered[other.GetName()] = true
+		}
+	}
+	return slices.DeleteFunc(collectDependencyEdges(jobs, slog.New(slog.DiscardHandler)), func(e dependencyEdge) bool {
+		return e.child != name && e.parent != name || !registered[e.child] || !registered[e.parent]
+	})
 }

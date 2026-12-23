@@ -63,6 +63,9 @@ type Scheduler struct {
 	concurrencySem    *concurrencySemaphore // go-cron middleware semaphore
 	retryExecutor     *RetryExecutor
 	jobsByName        map[string]Job
+	// dependenciesWired is set once Start wired the dependencies of the jobs
+	// added before it. Guarded by mu.
+	dependenciesWired bool
 	disabledNames     map[string]struct{}
 	// unschedulable records jobs the scheduler refused, keyed by name with the
 	// reason as the value. A refused job never runs, and the only earlier trace
@@ -460,6 +463,38 @@ func (s *Scheduler) AddJobDisabled(j Job) error {
 	return s.addJob(j, true)
 }
 
+// entryOptions returns the go-cron options of an entry. The name is always one
+// of them, for the lookup by name.
+func entryOptions(j Job, disabled, runImmediately bool, tags []string) []cron.JobOption {
+	opts := []cron.JobOption{cron.WithName(j.GetName())}
+	if len(tags) > 0 {
+		opts = append(opts, cron.WithTags(tags...))
+	}
+	if runImmediately {
+		opts = append(opts, cron.WithRunImmediately())
+	}
+	if disabled {
+		opts = append(opts, cron.WithPaused())
+	}
+	return opts
+}
+
+// startsAfterLinking reports whether the run-on-startup run of j has to wait
+// until addJob linked j to its dependent jobs. Before the scheduler runs, Start
+// links all jobs first.
+func (s *Scheduler) startsAfterLinking(j Job) bool {
+	return j.ShouldRunOnStartup() && s.cron.IsRunning() && len(s.dependencyLinks(j)) > 0
+}
+
+// startLinkedJob starts the run-on-startup run of a job that addJob linked to
+// its dependent jobs first.
+func (s *Scheduler) startLinkedJob(name string, id cron.EntryID) {
+	info := cron.RunInfo{ScheduledTime: s.now(), Trigger: cron.TriggerImmediate}
+	if err := s.cron.TriggerEntryWithInfo(id, info); err != nil {
+		s.Logger.Warn("could not start the run-on-startup run", "job", name, "error", err)
+	}
+}
+
 // addJob reconciles retained state before making the new cron entry live,
 // then binds its wrapper to the name gate before launching any deferred occurrence.
 func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
@@ -468,17 +503,9 @@ func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
 		return ErrEmptySchedule
 	}
 
-	// Build job options: always include name for O(1) lookup
-	opts := []cron.JobOption{cron.WithName(j.GetName())}
-	if len(tags) > 0 {
-		opts = append(opts, cron.WithTags(tags...))
-	}
-	if j.ShouldRunOnStartup() {
-		opts = append(opts, cron.WithRunImmediately())
-	}
-	if disabled {
-		opts = append(opts, cron.WithPaused())
-	}
+	// The first run of a job with dependent jobs waits until they are linked.
+	startAfterLinking := !disabled && s.startsAfterLinking(j)
+	opts := entryOptions(j, disabled, j.ShouldRunOnStartup() && !startAfterLinking, tags)
 
 	// Apply global middlewares BEFORE adding to cron, because WithRunImmediately()
 	// may cause the job to execute immediately after AddJob returns — before we'd
@@ -523,6 +550,10 @@ func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
 	// would stay degraded until a restart.
 	delete(s.unschedulable, j.GetName())
 	s.mu.Unlock()
+	s.linkDependencies(j)
+	if startAfterLinking {
+		s.startLinkedJob(j.GetName(), id)
+	}
 	if launch != nil {
 		s.launch(launch)
 	} else if evaluated {
@@ -676,6 +707,8 @@ func (s *Scheduler) Start() error {
 
 	// Wire dependency edges into go-cron using native DAG engine.
 	// This must happen after all jobs are added to cron but before Start().
+	// addJob links the jobs that are added from now on.
+	s.dependenciesWired = true
 	//
 	// BuildWorkflowDependencies errors are non-fatal: jobs without dependencies
 	// continue to run on their cron schedule even if DAG wiring fails.
