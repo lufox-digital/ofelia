@@ -47,12 +47,10 @@ func BuildWorkflowDependencies(cronInstance *cron.Cron, jobs []Job, logger *slog
 	// Validate that all referenced job names exist in the jobs slice.
 	// We check the jobs slice rather than cron entries because @triggered jobs
 	// may not yet be registered in go-cron (resolved after PR #490 merge).
-	if err := validateEdgeTargets(jobs, edges); err != nil {
-		return err
-	}
+	edges, missing := validateEdgeTargets(jobs, edges)
 
 	// Wire edges into go-cron
-	return wireEdges(cronInstance, edges, logger)
+	return errors.Join(missing, wireEdges(cronInstance, edges, logger))
 }
 
 // collectDependencyEdges extracts dependency edges from jobs that implement
@@ -103,40 +101,50 @@ func collectDependencyEdges(jobs []Job, logger *slog.Logger) []dependencyEdge {
 	return edges
 }
 
-// validateEdgeTargets checks that all job names referenced in edges exist in the jobs slice.
+// validateEdgeTargets returns the edges between jobs of the jobs slice, and an
+// error that names every job that is missing there.
 // This uses the jobs slice rather than cron entries so that @triggered jobs (which may not
 // yet be registered in go-cron on current main) are correctly recognized.
-func validateEdgeTargets(jobs []Job, edges []dependencyEdge) error {
+func validateEdgeTargets(jobs []Job, edges []dependencyEdge) ([]dependencyEdge, error) {
 	jobSet := make(map[string]struct{}, len(jobs))
 	for _, j := range jobs {
 		jobSet[j.GetName()] = struct{}{}
 	}
+	var valid []dependencyEdge
+	var errs []error
 	for _, edge := range edges {
-		if _, ok := jobSet[edge.child]; !ok {
-			return fmt.Errorf("%w: dependency target %q not found", ErrJobNotFound, edge.child)
-		}
-		if _, ok := jobSet[edge.parent]; !ok {
-			return fmt.Errorf("%w: dependency parent %q not found", ErrJobNotFound, edge.parent)
+		_, child := jobSet[edge.child]
+		_, parent := jobSet[edge.parent]
+		switch {
+		case !child:
+			errs = append(errs, fmt.Errorf("%w: dependency target %q not found", ErrJobNotFound, edge.child))
+		case !parent:
+			errs = append(errs, fmt.Errorf("%w: dependency parent %q not found", ErrJobNotFound, edge.parent))
+		default:
+			valid = append(valid, edge)
 		}
 	}
-	return nil
+	return valid, errors.Join(errs...)
 }
 
 // wireEdges registers all dependency edges with go-cron via AddDependencyByName.
 // go-cron performs cycle detection and returns ErrCycleDetected if a cycle is found.
+// An edge that fails does not keep the others from being registered.
 func wireEdges(cronInstance *cron.Cron, edges []dependencyEdge, logger *slog.Logger) error {
+	var errs []error
 	for _, edge := range edges {
 		err := cronInstance.AddDependencyByName(edge.child, edge.parent, edge.condition)
-		if err != nil {
-			if errors.Is(err, cron.ErrCycleDetected) {
-				return fmt.Errorf("%w: %w (edge: %s -> %s)", ErrCircularDependency, err, edge.parent, edge.child)
-			}
-			return fmt.Errorf("%w: failed to add dependency %s -> %s: %w",
-				ErrWorkflowInvalid, edge.parent, edge.child, err)
+		switch {
+		case errors.Is(err, cron.ErrCycleDetected):
+			errs = append(errs, fmt.Errorf("%w: %w (edge: %s -> %s)", ErrCircularDependency, err, edge.parent, edge.child))
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%w: failed to add dependency %s -> %s: %w",
+				ErrWorkflowInvalid, edge.parent, edge.child, err))
+		default:
+			logger.Info(fmt.Sprintf("Wired dependency: %s -> %s (%s)", edge.parent, edge.child, edge.condition))
 		}
-		logger.Info(fmt.Sprintf("Wired dependency: %s -> %s (%s)", edge.parent, edge.child, edge.condition))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // linkDependencies links a job that is added after Start to the registered jobs

@@ -715,7 +715,7 @@ func (s *Scheduler) Start() error {
 	// This prevents a misconfigured dependency from taking down all scheduling.
 	if err := BuildWorkflowDependencies(s.cron, s.Jobs, s.Logger); err != nil {
 		s.Logger.Error(fmt.Sprintf("Failed to build workflow dependencies: %v. "+
-			"Jobs without dependencies will still run, but workflows may not execute as expected", err))
+			"The other dependencies work; a missing job is linked when it is registered", err))
 	}
 
 	jobs := slices.Clone(s.Jobs)
