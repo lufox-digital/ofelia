@@ -329,7 +329,7 @@ func (m *maxConcurrentSkipJob) Run() {
 // RunWithContext attempts to acquire a slot from the shared concurrencySemaphore
 // before delegating execution to the wrapped job. If no slot is immediately
 // available, the invocation is skipped and recorded as a skipped run of the
-// job (jobWrapper.skipOverLimit).
+// job (jobWrapper.skip).
 func (m *maxConcurrentSkipJob) RunWithContext(ctx context.Context) {
 	if w, ok := m.inner.(*jobWrapper); ok {
 		if !w.admitChainRun(ctx) {
@@ -369,7 +369,7 @@ func (m *maxConcurrentSkipJob) RunWithContext(ctx context.Context) {
 		// A dropped fire is a run that does not happen, so it is recorded
 		// like a no-overlap skip rather than left to a Debug line.
 		if w, ok := m.inner.(*jobWrapper); ok {
-			w.skipOverLimit(ctx, m.sem.getCap())
+			w.skip(ctx, "skip: the global job limit is reached", "max-concurrent-jobs", m.sem.getCap())
 			return
 		}
 		m.logger.Info("skip", "reason", "max concurrent reached",
@@ -1746,21 +1746,20 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	}
 }
 
-// skipOverLimit records a fire that the global job limit dropped. The job does
-// not run. The fire becomes a skipped run in the job's history, the
-// middlewares that run after an execution stopped (notifications, save)
-// receive it as they receive a no-overlap skip, and a Warn line names the job,
-// so the drop is visible at the default log level.
+// skip records a fire that does not run the job, for example because of the
+// global job limit, and logs msg with attrs as the reason. The fire becomes a
+// skipped run in the job's history, the middlewares that run after an execution
+// stopped (notifications, save) receive it as they receive a no-overlap skip,
+// and a Warn line names the job, so the drop is visible at the default log level.
 //
 // A fire of a registration that was removed or replaced after go-cron
 // dispatched it records nothing, as passGate refuses it on the run path.
-func (w *jobWrapper) skipOverLimit(ctx context.Context, limit int) {
+func (w *jobWrapper) skip(ctx context.Context, msg string, attrs ...any) {
 	if w.s.gate.isRetired(w) {
 		w.s.Logger.Debug("skip: the job was removed or replaced", "job", w.j.GetName())
 		return
 	}
-	w.s.Logger.Warn("skip: the global job limit is reached",
-		"job", w.j.GetName(), "max-concurrent-jobs", limit)
+	w.s.Logger.Warn(msg, append([]any{"job", w.j.GetName()}, attrs...)...)
 
 	e, err := NewExecution()
 	if err != nil {

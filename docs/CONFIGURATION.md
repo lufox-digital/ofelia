@@ -1229,7 +1229,8 @@ The result of the run decides, whether the schedule or a person started it:
 
 A disabled job is not started. If a reload replaces a job with `depends-on`, or
 one that it waits for, while the chain runs, that chain does not start the waiting
-job; later chains do.
+job; later chains do. The history can show a skipped run for it, and the log then
+names the job that it waited for.
 
 **With `on-success` and `on-failure` the naming job decides alone.** Any number of
 jobs can name one alert job in `on-failure`, and it starts after each of their

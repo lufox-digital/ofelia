@@ -195,6 +195,18 @@ func TestStartLinks_EachNamingJobStartsTheJob(t *testing.T) {
 			map[string]int{"a": 1, "b": 1, "c": 1, "d": 1},
 		},
 		{
+			"depends-on over several levels",
+			[]linkedJob{
+				{name: "a"},
+				{name: "b", dependsOn: []string{"a"}},
+				{name: "c", dependsOn: []string{"a", "b"}},
+				{name: "d", dependsOn: []string{"b", "c", "b"}},
+				{name: "e", dependsOn: []string{"a", "d"}},
+			},
+			[]string{"a"},
+			map[string]int{"a": 1, "b": 1, "c": 1, "d": 1, "e": 1},
+		},
+		{
 			"depends-on and on-success name the same job",
 			[]linkedJob{{name: "a", onSuccess: []string{"d"}}, {name: "d", dependsOn: []string{"a"}}},
 			[]string{"a"},
@@ -525,4 +537,48 @@ func TestStartLinks_StartedJobIsReplaced(t *testing.T) {
 	cron.RunJob(ctx, reportWorkflowResult(maxConcurrentSkipWrapper(cron.DiscardLogger, f.concurrencySem)(late)))
 	assert.Equal(t, []string{`level=WARN msg="a run that another job started was skipped" job=alert started-by=c`}, f.log.lines("was skipped"))
 	f.starters.Range(func(key, _ any) bool { t.Errorf("%v is left over", key); return true })
+}
+
+// While a reload replaces a parent, go-cron can have only one of the two links
+// of d. The end of that parent does not start d; the run is a skipped one, and
+// the log says why. A manual run and a start through on-success do not look at
+// depends-on.
+func TestDependsOn_NeedsEveryParentOfTheChain(t *testing.T) {
+	t.Parallel()
+	root := []string{"root"}
+	f := startLinked(t, 0, linkedJob{name: "root"}, linkedJob{name: "a", dependsOn: root}, linkedJob{name: "b", dependsOn: root},
+		linkedJob{name: "d", dependsOn: []string{"a", "b"}}, linkedJob{name: "x", onSuccess: []string{"d"}})
+	end := make(chan struct{})
+	f.jobs["b"].run = func(*Context, int) error { <-end; return f.cron.RemoveDependencyByName("d", "a") }
+	f.jobs["a"].run = func(ctx *Context, _ int) error {
+		<-end
+		select { // a ends after b
+		case <-time.After(200 * time.Millisecond):
+		case <-ctx.RunContext().Done():
+		}
+		return nil
+	}
+	require.NoError(t, f.RunJob(context.Background(), "root"))
+	require.Eventually(t, func() bool { return f.jobs["a"].Running() == 1 && f.jobs["b"].Running() == 1 }, 5*time.Second, time.Millisecond)
+	close(end)
+	require.Eventually(t, func() bool { return len(f.cron.ActiveWorkflows()) == 0 }, 5*time.Second, time.Millisecond)
+	assert.Zero(t, f.jobs["d"].attempts.Load())
+	require.Len(t, f.jobs["d"].GetHistory(), 1)
+	assert.True(t, f.jobs["d"].GetHistory()[0].Skipped)
+	assert.Equal(t, []string{`level=WARN msg="skip: a job in depends-on has not succeeded in this chain of runs" job=d depends-on=a`}, f.log.lines("skip: "))
+	assert.Len(t, f.log.lines("was skipped"), 1)
+
+	assert.Equal(t, map[string]int{"root": 1, "a": 1, "b": 1, "x": 1, "d": 2}, f.runs(t, "d", "x"))
+}
+
+// A disabled job in depends-on is skipped in the chain, so it does not start the
+// job that waits for it.
+func TestDependsOn_DisabledParent(t *testing.T) {
+	t.Parallel()
+	f := startLinked(t, 0, linkedJob{name: "root"}, linkedJob{name: "a", dependsOn: []string{"root"}},
+		linkedJob{name: "d", dependsOn: []string{"root", "a"}})
+	require.NoError(t, f.DisableJob("a"))
+	assert.Equal(t, map[string]int{"root": 1}, f.runs(t, "root"))
+	require.NoError(t, f.EnableJob("a"))
+	assert.Equal(t, map[string]int{"root": 2, "a": 1, "d": 1}, f.runs(t, "root"))
 }

@@ -268,23 +268,7 @@ func (s *Scheduler) relink(jobs []Job) error {
 	for _, e := range links {
 		wanted[e] = true
 	}
-	replaced := map[[2]string]bool{}
-	for _, e := range s.links {
-		held[e] = true
-		if !wanted[e] {
-			replaced[[2]string{e.child, e.parent}] = true
-		}
-	}
-	// A job must not lose a parent before it has the new one, or the end of
-	// another parent could start it in between. Links that close a circle with an
-	// old one, or that replace the condition of a pair, follow below.
-	for _, e := range links {
-		if e.required && !held[e] && !replaced[[2]string{e.child, e.parent}] {
-			_ = s.cron.AddDependencyByName(e.child, e.parent, e.condition)
-		}
-	}
 	s.unwire(func(e dependencyEdge) bool { return !wanted[e] })
-	clear(held)
 	for _, e := range s.links {
 		held[e] = true
 	}
@@ -417,7 +401,9 @@ func (s *Scheduler) claimChainStart(chain *cron.WorkflowExecution, link dependen
 
 // admitChainRun reports whether the run of ctx may start. It refuses a run that
 // go-cron started in a chain for a link from on-success or on-failure without a
-// claim, because the scheduler has started the job for that link itself.
+// claim, because the scheduler has started the job for that link itself. For a job
+// with depends-on, every job that it names must have succeeded in the chain: while
+// a reload replaces one of them, go-cron has only the links to the others.
 func (w *jobWrapper) admitChainRun(ctx context.Context) bool {
 	info, _ := cron.RunInfoFromContext(ctx)
 	s, name := w.s, w.j.GetName()
@@ -427,13 +413,26 @@ func (w *jobWrapper) admitChainRun(ctx context.Context) bool {
 		return true
 	}
 	s.linkMu.Lock()
-	defer s.linkMu.Unlock()
-	if start := s.chains[chain.ID][name]; start != nil {
+	start := s.chains[chain.ID][name]
+	if start != nil {
 		start.ran = true
+	}
+	s.linkMu.Unlock()
+	if start != nil {
 		return true
 	}
 	dp, ok := w.j.(DependencyProvider)
-	return ok && len(dp.GetDependencies()) > 0
+	if !ok || len(dp.GetDependencies()) == 0 {
+		return false
+	}
+	for _, parent := range dp.GetDependencies() {
+		if chain.Results[s.cron.EntryByName(parent).ID] != cron.ResultSuccess {
+			setWorkflowJob(ctx, w)
+			w.skip(ctx, "skip: a job in depends-on has not succeeded in this chain of runs", "depends-on", parent)
+			return false
+		}
+	}
+	return true
 }
 
 // settleChain starts the jobs whose start was left to go-cron and did not happen
