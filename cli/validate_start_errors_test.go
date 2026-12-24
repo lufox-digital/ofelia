@@ -92,6 +92,14 @@ func TestValidateExecute_ReportsWhatKeepsTheDaemonFromStarting(t *testing.T) {
 			"enable-web = true\nweb-address = [::1]:" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
 			"",
 		},
+		"one port, localhost in brackets": {
+			"enable-web = true\nweb-address = [localhost]:" + port + "\nenable-pprof = true\npprof-address = 127.0.0.1:" + port + "\n",
+			"pprof-address",
+		},
+		"one port, localhost in brackets and IPv6": {
+			"enable-web = true\nweb-address = [localhost]:" + port + "\nenable-pprof = true\npprof-address = [::1]:" + port + "\n",
+			"",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if strings.HasPrefix(name, "one port, all") && runtime.GOOS != "linux" {

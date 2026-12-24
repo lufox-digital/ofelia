@@ -254,8 +254,8 @@ func (c *Config) startErrors() []startError {
 // bound: they have the same port, and the same address or one that stands for
 // all addresses. Only Linux is known to refuse the second case.
 func sharePort(a, b string) bool {
-	addrA, errA := net.ResolveTCPAddr("tcp", a)
-	addrB, errB := net.ResolveTCPAddr("tcp", b)
+	addrA, errA := resolveListenAddr(a)
+	addrB, errB := resolveListenAddr(b)
 	// Port 0 takes any free port.
 	if errA != nil || errB != nil || addrA.Port != addrB.Port || addrA.Port == 0 {
 		return false
@@ -265,6 +265,21 @@ func sharePort(a, b string) bool {
 	return addrA.IP.Equal(addrB.IP) && !all(addrA.IP) ||
 		all(addrA.IP) && all(addrB.IP) ||
 		runtime.GOOS == "linux" && (all(addrA.IP) || all(addrB.IP))
+}
+
+// resolveListenAddr returns the address that net.Listen binds for addr. Of the
+// addresses of a host name that is the first IPv4 one, while ResolveTCPAddr
+// prefers IPv6 for a name in brackets, so these are dropped.
+func resolveListenAddr(addr string) (*net.TCPAddr, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("split listen address: %w", err)
+	}
+	resolved, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return nil, fmt.Errorf("resolve listen address: %w", err)
+	}
+	return resolved, nil
 }
 
 // canListenOn reports whether addr has the form net.Listen accepts, which
