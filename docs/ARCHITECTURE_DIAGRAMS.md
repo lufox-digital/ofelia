@@ -446,23 +446,23 @@ sequenceDiagram
         Scheduler->>DB: Query active jobs
         DB-->>Scheduler: Job list
         Scheduler-->>Handler: Job data
-        Handler-->>Client: 200 {jobs: [...]}
+        Handler-->>Client: 200 [...]
     end
     
     rect rgb(240, 255, 240)
         Note over Client,Scheduler: Manual Job Execution
-        Client->>Router: POST /api/jobs/backup/run
+        Client->>Router: POST /api/jobs/run {name: backup}
         Router->>AuthMW: Validate token
         AuthMW->>Handler: Authorized request
         Handler->>Scheduler: RunJob("backup")
         Scheduler->>Scheduler: Trigger immediate execution
         Scheduler-->>Handler: Execution started
-        Handler-->>Client: 202 Accepted
+        Handler-->>Client: 204 No Content
     end
     
     rect rgb(255, 255, 240)
         Note over Client,DB: Job Management
-        Client->>Router: PUT /api/jobs/backup
+        Client->>Router: POST /api/jobs/update {name: backup, ...}
         Router->>AuthMW: Validate token
         AuthMW->>Handler: Authorized request
         Handler->>Scheduler: UpdateJob(config)
@@ -470,7 +470,7 @@ sequenceDiagram
         Scheduler->>Scheduler: Reschedule job
         DB-->>Scheduler: Success
         Scheduler-->>Handler: Updated
-        Handler-->>Client: 200 {job: {...}}
+        Handler-->>Client: 200 (updated) or 201 (created), no body
     end
 ```
 

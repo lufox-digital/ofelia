@@ -39,7 +39,7 @@ type Server struct {
 
 **Creation**:
 ```go
-server := web.NewServer(":8080", scheduler, config, dockerClient)
+server := web.NewServer(":8081", scheduler, config, dockerClient)
 ```
 
 ### 2. Authentication System
@@ -459,7 +459,7 @@ func main() {
     scheduler := core.NewScheduler()
 
     // Create server
-    server := web.NewServer(":8080", scheduler, config, dockerClient)
+    server := web.NewServer(":8081", scheduler, config, dockerClient)
 
     // Create health checker
     healthChecker := web.NewHealthChecker(dockerClient, scheduler, cli.Version)
@@ -497,7 +497,7 @@ authConfig := &web.SecureAuthConfig{
     TrustedProxies: []string{"172.17.0.0/16"}, // only behind a reverse proxy
 }
 
-server := web.NewServerWithAuth(":8080", scheduler, config, dockerProvider, authConfig)
+server := web.NewServerWithAuth(":8081", scheduler, config, dockerProvider, authConfig)
 ```
 
 ## Security Considerations
@@ -537,7 +537,7 @@ server := web.NewServerWithAuth(":8080", scheduler, config, dockerProvider, auth
 
 ```go
 server.srv = &http.Server{
-    Addr:              ":8080",
+    Addr:              ":8081",
     ReadHeaderTimeout: 5 * time.Second,  // Prevent slow header attacks
     WriteTimeout:      60 * time.Second, // Long-running jobs need time
     IdleTimeout:       120 * time.Second, // Keep-alive timeout
@@ -581,15 +581,15 @@ server.srv = &http.Server{
 
 ```bash
 # Liveness probe (always succeeds if running)
-curl http://localhost:8080/live
+curl http://localhost:8081/live
 # Response: OK
 
 # Readiness probe (checks dependencies)
-curl http://localhost:8080/ready
+curl http://localhost:8081/ready
 # Response: {"status":"healthy",...}
 
 # Detailed health check
-curl http://localhost:8080/health
+curl http://localhost:8081/health
 # Response: Full health report with all checks
 ```
 
@@ -598,7 +598,7 @@ curl http://localhost:8080/health
 ```bash
 # Test rate limiting
 for i in {1..150}; do
-  curl http://localhost:8080/api/jobs &
+  curl http://localhost:8081/api/jobs &
 done
 # Expected: 100 succeed, 50 fail with 429 Too Many Requests
 ```
@@ -607,14 +607,14 @@ done
 
 ```bash
 # Test security headers
-curl -I http://localhost:8080/
+curl -I http://localhost:8081/
 # Expected: X-Content-Type-Options, X-Frame-Options, etc.
 
 # Test token authentication
-curl http://localhost:8080/api/jobs
+curl http://localhost:8081/api/jobs
 # Expected: 401 Unauthorized without token
 
-curl -H "Authorization: Bearer <token>" http://localhost:8080/api/jobs
+curl -H "Authorization: Bearer <token>" http://localhost:8081/api/jobs
 # Expected: 200 OK with valid token
 ```
 

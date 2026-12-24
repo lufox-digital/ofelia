@@ -118,8 +118,8 @@ individual jobs. See `core/common.go` (`Context.Next`, `Middleware`) and
 ## HTTP interfaces
 
 Ofelia can optionally expose a small web UI and Go's `pprof` debug server. Both
-servers are configured in the `[global]` section of the INI file or through
-Docker labels on the service container:
+servers are configured in the `[global]` section of the INI file, with flags or
+with environment variables. Docker labels cannot turn them on:
 
 ```ini
 [global]
@@ -129,8 +129,8 @@ enable-pprof = true
 pprof-address = 127.0.0.1:8080
 ```
 
-The equivalent labels are `ofelia.enable-web`, `ofelia.web-address`,
-`ofelia.enable-pprof` and `ofelia.pprof-address`.
+The equivalent environment variables are `OFELIA_ENABLE_WEB`,
+`OFELIA_WEB_ADDRESS`, `OFELIA_ENABLE_PPROF` and `OFELIA_PPROF_ADDRESS`.
 
 The daemon binds both addresses before it starts the scheduler. If one of them
 is taken or invalid, it exits with status 1 before any job has run, a

@@ -185,12 +185,13 @@ docker run -d \
 ofelia.job-run.task.environment='["FOO=bar", "BAZ=qux"]'
 
 # Multiple volumes (JSON array)
-ofelia.job-run.task.volume='["/host1:/container1:ro", "/host2:/container2:rw"]'
+# Host paths need allow-host-jobs-from-labels = true in the INI file
+ofelia.job-run.task.volume='["config:/config:ro", "data:/data:rw"]'
 
-# Global settings on Ofelia container
+# Global settings on Ofelia container (the web UI is not available as a label)
+ofelia.enabled=true
+ofelia.service=true
 ofelia.log-level=DEBUG
-ofelia.enable-web=true
-ofelia.web-address=:8081
 ```
 
 ## Middleware Configuration
@@ -266,6 +267,8 @@ save-only-on-error = false      # Save all executions
 
 ## Docker Compose Example
 
+Without [authentication](CONFIGURATION.md#web-ui-authentication) (`web-auth-enabled`), everyone who reaches the port can create and run jobs, so the example publishes it on `127.0.0.1` only.
+
 ```yaml
 version: "3.8"
 services:
@@ -277,12 +280,15 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./ofelia.ini:/etc/ofelia/config.ini:ro
+    environment:
+      OFELIA_ENABLE_WEB: "true"
+      OFELIA_WEB_ADDRESS: ":8081"
     labels:
+      ofelia.enabled: "true"
+      ofelia.service: "true"
       ofelia.log-level: "INFO"
-      ofelia.enable-web: "true"
-      ofelia.web-address: ":8081"
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
 
   app:
     image: myapp:latest
@@ -302,12 +308,15 @@ POST   /api/logout             # Logout
 
 # Jobs
 GET    /api/jobs               # List all jobs
-GET    /api/jobs/{name}        # Get job details
-POST   /api/jobs/{name}/run    # Trigger job manually
-PUT    /api/jobs/{name}        # Update job
-DELETE /api/jobs/{name}        # Remove job
 GET    /api/jobs/{name}/history  # Execution history
 GET    /api/jobs/removed       # Removed jobs
+GET    /api/jobs/disabled      # Disabled jobs
+POST   /api/jobs/run           # Trigger job manually
+POST   /api/jobs/disable       # Disable job
+POST   /api/jobs/enable        # Enable job
+POST   /api/jobs/create        # Create job
+POST   /api/jobs/update        # Update job
+POST   /api/jobs/delete        # Remove job
 
 # Config & Health
 GET    /api/config             # Current configuration
@@ -522,6 +531,9 @@ services:
 ```
 
 ### With Web UI and Notifications
+
+Without [authentication](CONFIGURATION.md#web-ui-authentication) (`web-auth-enabled`), everyone who reaches the port can create and run jobs, so the example publishes it on `127.0.0.1` only.
+
 ```yaml
 version: '3.8'
 services:
@@ -536,7 +548,7 @@ services:
       - OFELIA_WEB_ADDRESS=:8080
       - OFELIA_LOG_LEVEL=INFO
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   app:
     image: myapp:latest
