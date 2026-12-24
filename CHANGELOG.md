@@ -7,6 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-24
+
+Failed jobs are repeated as `max-retries` says, `on-failure` and `on-success`
+start the jobs that they name, and `enable-metrics` serves Prometheus metrics.
+
+**Before you upgrade:**
+
+1. **Look for `max-retries` in the INI file and in labels.** The setting had no
+   effect; a failed job runs again now. A job that is not safe to repeat, such as
+   a payment or an import that appends, needs `max-retries = 0`.
+2. **Check the jobs named in `on-failure`, `on-success` and `depends-on`.**
+   `on-failure` jobs did not run and do now; after a failure, `on-success` jobs
+   and jobs with `depends-on` do not run any more. A job that several jobs name
+   in `on-success` runs after each of them. For one run after all of them, name
+   them in its `depends-on` and remove the `on-success` lines. This works for jobs
+   that run in one chain, that is, that the same job starts; jobs with schedules
+   of their own have a chain each.
+3. **Remove negative values of `retry-delay-ms` and `retry-max-delay-ms`.** A
+   job with one is refused; the other jobs run.
+4. **Allow `/events` in a proxy in front of the Docker socket** if a
+   `job-compose` has `max-retries`. Without it, such a job is not repeated.
+5. **`enable-metrics` is off by default.** If you turn it on, everyone who reaches
+   the web port can read `/metrics` without a login.
+
+### Added
+
+- **Prometheus metrics**: `enable-metrics` in `[global]`, `--enable-metrics` or `OFELIA_ENABLE_METRICS` makes the web server answer `GET /metrics`. It is off by default, needs `enable-web`, and the endpoint is readable without a login, like `/health`. The metrics cover job runs, retries, dispatches, workflows, Docker operations, container monitoring and HTTP requests, and contain no job names. In the Go package `metrics`, `RecordJobStart` and `RecordJobComplete` count only dispatches, `RecordRunStart`, `RecordRunEnd` and `RecordRunSkipped` record runs, and `InitDefaultMetrics` no longer registers `ofelia_restarts_total`, which nothing in the daemon fed ([#1060](https://github.com/lufox-digital/ofelia/issues/1060))
+
+### Fixed
+
+- An error that ends the Docker event stream is always handled: it could be missed when the stream closed at the same moment, and Ofelia then reconnected without a wait, a log line or the fallback polling ([#1065](https://github.com/lufox-digital/ofelia/pull/1065))
+- The commit-msg hooks read a commit message with a backslash correctly: a
+  signed commit whose message contains `\c`, such as `C:\srv\compose.yaml`, is
+  no longer refused on Debian and Ubuntu, and `\n` in a message no longer makes
+  it count as a merge or a signed-off commit
+  ([#1039](https://github.com/lufox-digital/ofelia/issues/1039)).
+- **A failed job starts its `on-failure` jobs now, and no longer its `on-success` jobs or the jobs that name it in `depends-on`.** Every run used to count as a success for dependent jobs. **After the upgrade, `on-failure` jobs that never ran until now start to run, and jobs that ran after a failure stop doing so: check the commands in `on-failure` before you upgrade.** A reload that changes a job keeps its links to other jobs, which used to be lost until a restart, and a reference to a missing job no longer costs all other jobs their links. A skipped run starts no dependent job, and with `max-retries` the last attempt decides. [Job Dependencies](docs/CONFIGURATION.md#job-dependencies) has the details ([#1068](https://github.com/lufox-digital/ofelia/issues/1068))
+- **Jobs with `max-retries` are really repeated now.** The setting was accepted but had no effect: a failed job ran once. It now runs up to `max-retries` more times, after `retry-delay-ms` (default 1 second), which doubles up to `retry-max-delay-ms` (default 1 minute) unless `retry-exponential = false`. **Before you upgrade, look for `max-retries` in your configuration and labels: a job that is not safe to repeat, such as a payment or an import that appends, needs `max-retries = 0` or no such line.** An attempt is repeated only when it is certain that it failed and that nothing of it still runs; a `job-compose` with `exec = true` is therefore never repeated. **A job with a negative `retry-delay-ms` or `retry-max-delay-ms`, which Ofelia accepted before, is refused now:** the log names the option, and the other jobs run. Notifications, saved reports and the job history describe the last attempt, once per run. [Retrying Failed Jobs](docs/CONFIGURATION.md#retrying-failed-jobs) has the details ([#1066](https://github.com/lufox-digital/ofelia/issues/1066))
+- A reload applies a change of a job's `no-overlap`, `save-*`, `smtp-*`,
+  `email-*` and `mail-*` settings when nothing else in the job changes, for jobs
+  from the INI file and from container labels. The job is not registered again:
+  it keeps its history, its pause and a run in progress. A changed `[global]`
+  value in the INI file reaches the jobs that inherit it: INI jobs with the
+  reload, label jobs with the next container event
+  ([#1055](https://github.com/lufox-digital/ofelia/issues/1055)).
+- **A job that several jobs name in `on-failure` or `on-success` starts after each of them.** It used to start only when all of them ran in one chain and met their condition, so a shared alert job never started. **If several jobs name one job in `on-success`, that job now runs once per naming job instead of once after all of them. For one run after all, name them in the `depends-on` of that job and remove the `on-success` lines, if they run in one chain;** Ofelia logs a warning for each such job when it loads the configuration. A job with `depends-on` that is also named in `on-success` or `on-failure` starts through either. A start that `no-overlap` or `max-concurrent-jobs` refuses is a skipped run in the history, and the log names the job behind it. [Job Dependencies](docs/CONFIGURATION.md#job-dependencies) has the details ([#1072](https://github.com/lufox-digital/ofelia/issues/1072))
+- `ofelia validate` reports all errors of a file in one run and says which of
+  them the daemon tolerates. Before, a rejected Compose project, a strict
+  validation error or an invalid `log-level` hid the errors after it, such as a
+  `job-compose` with a refused file path. It also reports a job that the daemon
+  schedules but whose every run fails, such as a `job-compose` with a pipe in its
+  command. An error in a setting such as `email-to` now names its job
+  ([#1059](https://github.com/lufox-digital/ofelia/issues/1059)).
+- `ofelia validate` reports settings of the web UI and pprof with which the
+  daemon does not start: `web-auth-enabled` without `web-username`, a port
+  outside 0 to 65535 in `web-address` or `pprof-address`, and the same port for
+  both
+  ([#1067](https://github.com/lufox-digital/ofelia/pull/1067)).
+
+### Security
+
+- Errors about the configuration do not contain values that can be secrets. A
+  validation error of `smtp-user`, `smtp-password`, `web-password-hash` or
+  `web-secret-key` hides the value. An error for a line of the INI file that
+  cannot be parsed gives its number, if it is certain, and not its text. A warning
+  for an unknown key with white space in it, such as a password without its `=`,
+  hides the text after the white space. The error for a Compose project that does
+  not load names the job or resource, or the kind of error and a command that
+  shows the details, and does not quote the Compose files or the env files. All of them
+  appeared in the log of the daemon and in the output of `ofelia validate` and `ofelia doctor`
+  ([#1067](https://github.com/lufox-digital/ofelia/pull/1067)).
+
 ## [2.0.0] - 2026-12-23
 
 A major release. The options `slack-webhook`, `slack-only-on-error`,
