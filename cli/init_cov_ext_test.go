@@ -201,7 +201,7 @@ func TestValidateSchedule_EveryFormat(t *testing.T) {
 	}{
 		{"every 5s", "@every 5s", false},
 		{"every 1m30s", "@every 1m30s", false},
-		{"every empty", "@every ", false},
+		{"every empty", "@every ", true},
 		{"every with space", "@every 10m", false},
 	}
 

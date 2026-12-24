@@ -10,11 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/manifoldco/promptui"
-	"github.com/netresearch/go-cron"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/ini.v1"
 
@@ -471,7 +469,7 @@ func (c *InitCommand) promptLocalJob() (*localJobConfig, error) {
 	commandPrompt := promptui.Prompt{
 		Label: "Shell command to run",
 		Validate: func(input string) error {
-			if input == "" {
+			if strings.TrimSpace(input) == "" {
 				return fmt.Errorf("command cannot be empty")
 			}
 			return nil
@@ -495,32 +493,14 @@ func (c *InitCommand) promptLocalJob() (*localJobConfig, error) {
 	return job, nil
 }
 
-// validateSchedule validates cron expression or @every/@daily/@hourly shortcuts
+// validateSchedule accepts the schedules that the scheduler accepts.
 func validateSchedule(schedule string) error {
 	if schedule == "" {
 		return fmt.Errorf("schedule cannot be empty")
 	}
-
-	// Check for special descriptors
-	descriptors := []string{
-		core.YearlySchedule, core.AnnuallySchedule, core.MonthlySchedule, core.WeeklySchedule,
-		core.DailySchedule, core.MidnightSchedule, core.HourlySchedule,
-	}
-	if slices.Contains(descriptors, schedule) {
-		return nil
-	}
-
-	// Check for @every format
-	if strings.HasPrefix(schedule, "@every ") {
-		return nil // Basic validation - actual parsing happens in cron library
-	}
-
-	// Validate as cron expression
-	parser := cron.MustNewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	if _, err := parser.Parse(schedule); err != nil {
+	if err := validateCronSchedule(schedule); err != nil {
 		return fmt.Errorf("invalid cron expression: %w\n  Examples: @daily, @every 1h, 0 2 * * *, */15 * * * *", err)
 	}
-
 	return nil
 }
 
