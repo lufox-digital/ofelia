@@ -105,6 +105,13 @@ func TestValidateExecute_ReportsWhatKeepsTheDaemonFromStarting(t *testing.T) {
 			if strings.HasPrefix(name, "one port, all") && runtime.GOOS != "linux" {
 				t.Skip("only Linux is known to refuse this")
 			}
+			if tc.want == "" && strings.Contains(tc.global, "[::1]") {
+				ln, err := net.Listen("tcp", "[::1]:0")
+				if err != nil {
+					t.Skipf("no IPv6 loopback address: %v", err)
+				}
+				require.NoError(t, ln.Close())
+			}
 			body := "[global]\n" + tc.global
 			cfg, err := BuildFromString(body, newDaemonForPersistTest(t).Logger)
 			require.NoError(t, err)
