@@ -114,7 +114,7 @@ go-cron dispatches a job when it is due or triggered. Not every dispatch becomes
 
 ### Workflow Metrics
 
-Fed by jobs with dependencies (`depends-on`, `on-success`, `on-failure`).
+Fed by chains of jobs that `depends-on`, `on-success` and `on-failure` link. A job that several jobs name belongs to the chain of one of them. A start by another one begins a new chain, which counts here only if the job has dependent jobs of its own.
 
 | Metric | Type | Description |
 |--------|------|-------------|
@@ -137,6 +137,17 @@ Compose jobs run the `docker compose` command, whose own calls are not counted.
 | `ofelia_container_monitor_method` | Gauge | 1 while Docker events report container changes; 0 with polling, without detection, and after an event stream error until the next event arrives |
 | `ofelia_container_wait_duration_seconds` | Histogram | Time spent waiting for the container of a `job-run` to exit, with the same bucket bounds as the job duration |
 
+### Retry Metrics
+
+Fed by jobs with `max-retries`. A run and its retries count as one run in the job metrics, and its duration includes the waits.
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ofelia_job_retries_total` | Counter | Retries that ended, without the first attempt of a run |
+| `ofelia_job_retry_success_total` | Counter | Retries that succeeded |
+| `ofelia_job_retry_failed_total` | Counter | Retries that failed |
+| `ofelia_job_retry_delay_seconds` | Histogram | Wait before a retry |
+
 ### HTTP Metrics
 | Metric | Type | Description |
 |--------|------|-------------|
@@ -147,10 +158,6 @@ Compose jobs run the `docker compose` command, whose own calls are not counted.
 | Metric | Type | Description |
 |--------|------|-------------|
 | `ofelia_up` | Gauge | 1 while the daemon answers |
-
-### Not Served by the Daemon
-
-`RegisterRetryMetrics` registers `ofelia_job_retries_total`, `ofelia_job_retry_success_total`, `ofelia_job_retry_failed_total` and `ofelia_job_retry_delay_seconds` for programs that call `RecordJobRetry`. The daemon retries no job, so it does not register them.
 
 ## Usage Examples
 
@@ -246,13 +253,13 @@ collector.RecordContainerWaitDuration(seconds)
 ### Retry Tracking
 
 ```go
-// Register the retry metrics, which are not among the default metrics
-collector.RegisterRetryMetrics()
+// Record the wait before a retry
+collector.RecordRetryDelay(seconds)
 
-// Record retry attempt
+// Record a retry that ended; the first run of a job is not a retry
 collector.RecordJobRetry(
     jobName,
-    attemptNumber,
+    retryNumber,
     success,
 )
 ```
@@ -262,6 +269,7 @@ collector.RecordJobRetry(
 ### Core Integration
 - **[Scheduler](../../core/scheduler.go)**: Dispatch and workflow metrics
 - **[Job runs](../../core/run_metrics.go)**: Job run metrics
+- **[Retries](../../core/retry.go)**: Retry metrics
 - **[Docker Provider](../../core/docker_sdk_provider.go)**: Docker operation and container wait metrics
 - **[Docker Handler](../../cli/docker_config_handler.go)**: Container monitoring metrics
 

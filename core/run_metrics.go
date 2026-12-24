@@ -20,6 +20,9 @@ type JobRunRecorder interface {
 	// RecordRunSkipped records that a middleware skipped the run, for example
 	// because of no-overlap.
 	RecordRunSkipped()
+	// RecordRetryDelay records how long a run waited before a retry that then
+	// started.
+	RecordRetryDelay(seconds float64)
 }
 
 // observeRun records that the run of e started and returns the function that
@@ -29,7 +32,7 @@ func (s *Scheduler) observeRun(e *Execution) func(panicked bool) {
 	recorder, ok := s.metricsRecorder.(JobRunRecorder)
 	s.mu.RUnlock()
 	if !ok {
-		return func(bool) {}
+		return func(bool) {} // without metrics there is nothing to record
 	}
 	recorder.RecordRunStart()
 	start := time.Now()

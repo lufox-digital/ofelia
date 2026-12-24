@@ -31,6 +31,10 @@ func (r *runRecorder) add(event string, running int) {
 	r.events = append(r.events, event)
 }
 
+var _ JobRunRecorder = (*runRecorder)(nil)
+
+func (r *runRecorder) RecordRetryDelay(float64) {}
+
 func (r *runRecorder) RecordRunStart()   { r.add("start", 1) }
 func (r *runRecorder) RecordRunSkipped() { r.add("skipped", -1) }
 func (r *runRecorder) RecordRunEnd(seconds float64, failed, panicked bool) {

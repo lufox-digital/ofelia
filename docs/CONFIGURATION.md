@@ -1090,6 +1090,80 @@ command = long-task.sh
 no-overlap = true
 ```
 
+## Retrying Failed Jobs
+
+A job that fails can run again on its own. Retries are off by default and work
+for every job kind except a `job-compose` with `exec = true`, from the INI file
+and from container labels, whether the run was started by the schedule, by hand
+or by another job.
+
+```ini
+[job-exec "fetch-rates"]
+schedule = @hourly
+container = worker
+command = /scripts/fetch-rates.sh
+max-retries = 3             # Up to 3 more attempts after the first one fails
+retry-delay-ms = 2000       # Wait 2 s, then 4 s, then 8 s
+```
+
+**Set `max-retries` only on a job that is safe to repeat.** A failed attempt may
+have done part of its work.
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `max-retries` | `0` | How many more attempts follow a failed one. `0` turns retries off. |
+| `retry-delay-ms` | `1000` | Wait before the first retry, in milliseconds. `0` takes the default. |
+| `retry-exponential` | `true` | Double the wait before each further retry. With `false` every wait is `retry-delay-ms`. |
+| `retry-max-delay-ms` | `60000` | Longest wait with `retry-exponential`, in milliseconds. `0` takes the default. |
+
+Ofelia refuses a job with a negative delay and names the option in the log.
+
+As labels the options are written like every other one, for example
+`ofelia.job-exec.fetch-rates.max-retries: "3"`. A change takes effect after a
+restart. Jobs created through the web API and jobs of a registered Compose
+project have no retry options.
+
+**All attempts and the waits between them are one run:**
+
+- Mail, webhooks and `save-folder` report once, after the last attempt, with its
+  result and its output. The output of an earlier attempt is in Ofelia's log.
+- The history and the web UI show one execution. The job is shown as running
+  during a wait, and the execution's duration includes the waits.
+- With `no-overlap` a run that is due during a wait is skipped, and the run keeps
+  its slot of `max-concurrent-jobs`.
+- `max-runtime` bounds the whole run, not each attempt. When it is reached, also
+  during a wait, the run fails and no attempt follows.
+- [Dependent jobs](#job-dependencies) start after the last attempt, and its result
+  decides which.
+- Stopping Ofelia, or a reload that changes or removes the job, ends a wait at
+  once. The run then counts as failed, and the retry is not made up for later.
+  Disabling the job does not end a run, and so does not end its retries.
+
+**An attempt is repeated only when it is certain that it failed and that nothing
+of it still runs.** Otherwise the work could run twice. So no attempt follows
+when:
+
+- the run was canceled;
+- Docker did not clearly refuse a request to create or start something, for
+  example because the connection broke, the request timed out or Docker answered
+  with an internal error. The container or service may exist all the same;
+- the connection to Docker broke while the command ran, or Docker reported no
+  exit code;
+- the container or service of the attempt could not be removed;
+- Docker reports no failed end of the container of a `job-compose`, or something
+  stopped the container, such as `docker stop` or the cleanup of Ofelia after a
+  broken connection. This includes a failure before the container starts, such as an invalid Compose file or a
+  failed image pull. Ofelia reads the end from Docker's event stream, so a proxy
+  in front of the Docker socket has to allow `/events`.
+
+A `job-compose` with `exec = true` is never repeated, because its command may go
+on in the container after `docker compose exec` has failed. Ofelia ignores
+`max-retries` there and logs a warning when it loads the job.
+
+A `job-run` with `delete = false` keeps the container of a failed attempt. Its
+name is then taken, so the next attempt fails, unless `container-name` is set to
+an empty value and Docker picks the names.
+
 ## Job Dependencies
 
 Ofelia supports job dependencies to create workflows where jobs can depend on other jobs, or trigger other jobs on success or failure.
@@ -1105,14 +1179,14 @@ container = postgres
 command = /scripts/init-db.sh
 
 [job-exec "backup-database"]
-schedule = @daily
+schedule = @triggered
 container = postgres
 command = /scripts/backup.sh
-# Wait for init-database to complete first
+# Run after init-database succeeded
 depends-on = init-database
 
 [job-exec "process-data"]
-schedule = @daily
+schedule = @triggered
 container = worker
 command = /scripts/process.sh
 # Multiple dependencies (use multiple lines)
@@ -1134,8 +1208,8 @@ container = notifier
 command = /scripts/failure-alert.sh
 ```
 
-> **Note**: Jobs triggered only via `on-success` or `on-failure` should use `@triggered` (or aliases `@manual`/`@none`).
-> These jobs are registered but not scheduled in cron - they only run when triggered by another job or manually.
+> **Note**: A job that runs only after another one, through `depends-on`, `on-success` or `on-failure`, should use `@triggered` (or aliases `@manual`/`@none`).
+> It is registered but not scheduled in cron - it only runs when triggered by another job or manually. A job with a schedule of its own also runs at those times, without waiting for the jobs in its `depends-on`.
 
 ### Dependency Options
 
@@ -1144,6 +1218,71 @@ command = /scripts/failure-alert.sh
 | `depends-on` | Jobs that must complete successfully before this job runs | `depends-on = init-job` |
 | `on-success` | Jobs to trigger when this job completes successfully | `on-success = cleanup-job` |
 | `on-failure` | Jobs to trigger when this job fails | `on-failure = alert-job` |
+
+The result of the run decides, whether the schedule or a person started it:
+
+| Result of the run | Starts |
+|-------------------|--------|
+| Success, also of a [retry](#retrying-failed-jobs) | `on-success` jobs, and jobs that name it in `depends-on` |
+| Failure after the last retry, a timeout (`max-runtime`) or a panic | `on-failure` jobs |
+| Skipped, for example by `no-overlap` or `max-concurrent-jobs` | None |
+| Canceled because Ofelia stops, or because a reload changed or removed the job | None |
+
+A disabled job is not started. If a reload replaces a job with `depends-on`, or
+one that it waits for, while the chain runs, that chain does not start the waiting
+job; later chains do. The history can show a skipped run for it, and the log then
+names the job that it waited for.
+
+**With `on-success` and `on-failure` the naming job decides alone.** Any number of
+jobs can name one alert job in `on-failure`, and it starts after each of their
+failed runs. Two failures at the same moment start it twice. If `no-overlap` or
+`max-concurrent-jobs` refuses a start, the history shows a skipped run and the log
+names the job that failed.
+
+**`depends-on` waits for all the jobs it names.** Use it for a job that is to run
+once after several others:
+
+```ini
+[job-local "a"]
+schedule = @daily
+command = /scripts/a.sh
+on-success = b
+on-success = c
+
+[job-local "b"]
+schedule = @triggered
+command = /scripts/b.sh
+
+[job-local "c"]
+schedule = @triggered
+command = /scripts/c.sh
+
+# Once, after b and c have both succeeded. With "on-success = d" in b and in c
+# instead, d would run after each of them.
+[job-local "d"]
+schedule = @triggered
+command = /scripts/d.sh
+depends-on = b
+depends-on = c
+```
+
+The jobs in one `depends-on` have to run in one chain of runs, here the one that
+`a` begins. A job that several jobs name in `on-success` or `on-failure` belongs
+to the chain of the first of them, and to none if it has a `depends-on` as well.
+A start by another one begins a new chain. The first one is found by source (INI
+file, API, container labels) and then by name. A new job with an earlier name can
+therefore change which chain starts the jobs that wait: if `0-extra` in the INI
+file also names `b`, `d` does not run after `a`.
+
+The options start a job independently of each other. If `d` has `depends-on = x`
+and `a` has `on-success = d`, then `d` runs after `x` and also after `a`, without
+waiting for `x`.
+
+If a job in `depends-on` is missing, or the link to it would close a circle, no
+end of the other jobs in that `depends-on` starts the waiting job. The jobs that
+name it in `on-success` or `on-failure` still do. The log names a refused link.
+A circle can go over all three options; the links of the INI file come first, then
+those of the API and of container labels.
 
 ### Docker Labels Syntax
 
@@ -1156,7 +1295,7 @@ services:
       ofelia.enabled: "true"
 
       # Main processing job
-      ofelia.job-exec.process.schedule: "@hourly"
+      ofelia.job-exec.process.schedule: "@triggered"
       ofelia.job-exec.process.command: "process.sh"
       ofelia.job-exec.process.depends-on: "setup"
       ofelia.job-exec.process.on-success: "cleanup"
@@ -1194,7 +1333,7 @@ services:
     image: myapp:latest
     labels:
       ofelia.enabled: "true"
-      ofelia.job-exec.process.schedule: "@hourly"
+      ofelia.job-exec.process.schedule: "@triggered"
       ofelia.job-exec.process.command: "process.sh"
       ofelia.job-exec.process.depends-on: "database.backup"  # Wait for database backup
       ofelia.job-exec.notify.schedule: "@triggered"

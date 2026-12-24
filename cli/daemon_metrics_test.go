@@ -208,7 +208,6 @@ func TestDockerHandler_MonitorMetricsAcrossReconnect(t *testing.T) {
 	require.Eventually(t, has(
 		"ofelia_container_monitor_method 0.000000",
 		"ofelia_container_monitor_fallbacks_total 1.000000",
-		"ofelia_docker_errors_total 1.000000",
 	), 5*time.Second, 5*time.Millisecond)
 
 	provider.events <- domain.Event{}

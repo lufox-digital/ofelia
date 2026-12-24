@@ -13,6 +13,7 @@ import (
 
 	"github.com/gobs/args"
 
+	dockeradapter "github.com/netresearch/ofelia/core/adapters/docker"
 	"github.com/netresearch/ofelia/core/domain"
 )
 
@@ -148,7 +149,7 @@ func (j *RunJob) Validate() error {
 	if j.Image == "" && j.Container == "" {
 		return ErrImageOrContainer
 	}
-	return nil
+	return j.validateRetry()
 }
 
 func (j *RunJob) setContainerID(id string) {
@@ -187,7 +188,7 @@ const jobCleanupTimeout = 30 * time.Second
 // teardown switches to a fresh context (jobCleanupTimeout) and stops the
 // container before removing it, so an expired deadline does not leave the
 // container behind — see issue #655.
-func (j *RunJob) Run(ctx *Context) error {
+func (j *RunJob) Run(ctx *Context) (err error) {
 	pull, _ := strconv.ParseBool(j.Pull)
 	// Use the (deadline-bounded) middleware-chain context for cancellation
 	// propagation. This ensures scheduler shutdown, job removal, and
@@ -203,15 +204,28 @@ func (j *RunJob) Run(ctx *Context) error {
 		}
 	}
 
+	created := j.Container == ""
 	containerID, err := j.createOrInspectContainer(runCtx)
 	if err != nil {
+		// Created, but not connected to its network: it would keep its name
+		// from the container of the next attempt.
+		if created && containerID != "" && j.MaxRetries > 0 {
+			j.setContainerID(containerID)
+			if !j.cleanupAfterRun(runCtx, ctx) {
+				err = domain.Unrepeatable(err)
+			}
+		}
 		return err
 	}
 	j.setContainerID(containerID)
 
-	created := j.Container == ""
 	if created {
-		defer j.cleanupAfterRun(runCtx, ctx)
+		defer func() {
+			if !j.cleanupAfterRun(runCtx, ctx) {
+				// The container may still be running.
+				err = domain.Unrepeatable(err)
+			}
+		}()
 	}
 
 	return j.startAndWait(runCtx, ctx)
@@ -226,17 +240,19 @@ func (j *RunJob) Run(ctx *Context) error {
 // itself runs on a non-expired context. The fresh background-derived
 // context is intentional: reusing the expired parent would no-op the
 // cleanup, which is precisely the bug being fixed. See issue #655.
-func (j *RunJob) cleanupAfterRun(runCtx context.Context, ctx *Context) {
+// It reports whether the teardown succeeded.
+func (j *RunJob) cleanupAfterRun(runCtx context.Context, ctx *Context) bool {
 	if runCtx.Err() == nil {
 		// Happy path: parent context still alive — reuse it so any
 		// caller-set deadline applies to teardown too.
 		if delErr := j.deleteContainer(runCtx); delErr != nil {
 			ctx.Warn("failed to delete container: " + delErr.Error())
+			return false
 		}
-		return
+		return true
 	}
 	// Parent expired — fall through to the fresh-context cleanup path.
-	j.cleanupOnDeadline(runCtx, ctx)
+	return j.cleanupOnDeadline(runCtx, ctx)
 }
 
 // cleanupOnDeadline issues stop+remove on a fresh background-derived
@@ -246,7 +262,7 @@ func (j *RunJob) cleanupAfterRun(runCtx context.Context, ctx *Context) {
 // cleanup, which is precisely the bug being fixed. See issue #655.
 //
 //nolint:contextcheck // intentional fresh ctx; parent already expired
-func (j *RunJob) cleanupOnDeadline(_ context.Context, ctx *Context) {
+func (j *RunJob) cleanupOnDeadline(_ context.Context, ctx *Context) bool {
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), jobCleanupTimeout)
 	defer cancelCleanup()
 	stopTimeout := 10 * time.Second
@@ -258,7 +274,9 @@ func (j *RunJob) cleanupOnDeadline(_ context.Context, ctx *Context) {
 	}
 	if delErr := j.deleteContainer(cleanupCtx); delErr != nil {
 		ctx.Warn("failed to delete container: " + delErr.Error())
+		return false
 	}
+	return true
 }
 
 // ensureImageAvailable pulls or verifies the image presence according to Pull option.
@@ -360,7 +378,7 @@ func (j *RunJob) buildContainer(ctx context.Context) (string, error) {
 
 	containerID, err := j.Provider.CreateContainer(ctx, config, name)
 	if err != nil {
-		return "", fmt.Errorf("creating container: %w", err)
+		return "", dockeradapter.UnlessRefused(fmt.Errorf("creating container: %w", err))
 	}
 
 	// Connect to network if specified
@@ -380,7 +398,7 @@ func (j *RunJob) buildContainer(ctx context.Context) (string, error) {
 
 func (j *RunJob) startContainer(ctx context.Context) error {
 	if err := j.Provider.StartContainer(ctx, j.getContainerID()); err != nil {
-		return fmt.Errorf("starting container: %w", err)
+		return dockeradapter.UnlessRefused(fmt.Errorf("starting container: %w", err))
 	}
 	return nil
 }
@@ -409,7 +427,7 @@ func (j *RunJob) watchContainer(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ErrMaxTimeRunning
 		}
-		return fmt.Errorf("waiting for container: %w", err)
+		return domain.Unrepeatable(fmt.Errorf("waiting for container: %w", err))
 	}
 
 	switch exitCode {
@@ -427,7 +445,7 @@ func (j *RunJob) deleteContainer(ctx context.Context) error {
 		return nil
 	}
 
-	if err := j.Provider.RemoveContainer(ctx, j.getContainerID(), false); err != nil {
+	if err := j.Provider.RemoveContainer(ctx, j.getContainerID(), false); err != nil && !domain.IsNotFound(err) {
 		return fmt.Errorf("removing container: %w", err)
 	}
 	return nil

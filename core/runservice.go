@@ -15,6 +15,7 @@ import (
 
 	"github.com/gobs/args"
 
+	dockeradapter "github.com/netresearch/ofelia/core/adapters/docker"
 	"github.com/netresearch/ofelia/core/domain"
 )
 
@@ -82,7 +83,7 @@ func (j *RunServiceJob) Validate() error {
 	if j.Image == "" {
 		return ErrImageRequired
 	}
-	return nil
+	return j.validateRetry()
 }
 
 // Run pulls the image, creates the swarm service and blocks while polling its
@@ -133,12 +134,15 @@ func (j *RunServiceJob) Run(ctx *Context) error {
 
 	if delErr := j.deleteService(deleteCtx, ctx, svcID); delErr != nil {
 		if watchErr == nil {
-			return delErr
+			// The task itself succeeded.
+			return domain.Unrepeatable(delErr)
 		}
 		// watchErr (typically MaxRuntime / cancellation) takes precedence as
 		// the surfaced return; log delErr so a failed RemoveService isn't
 		// silently swallowed and orphan services are observable.
 		ctx.Log(fmt.Sprintf("RunServiceJob: cleanup deleteService failed (watchErr=%v): %v", watchErr, delErr))
+		// The service may still be running.
+		watchErr = domain.Unrepeatable(watchErr)
 	}
 	return watchErr
 }
@@ -198,7 +202,7 @@ func (j *RunServiceJob) buildService(ctx context.Context) (string, error) {
 
 	serviceID, err := j.Provider.CreateService(ctx, spec, domain.ServiceCreateOptions{})
 	if err != nil {
-		return "", fmt.Errorf("create service: %w", err)
+		return "", dockeradapter.UnlessRefused(fmt.Errorf("create service: %w", err))
 	}
 
 	return serviceID, nil
@@ -228,7 +232,7 @@ func (j *RunServiceJob) watchContainer(ctx context.Context, jobCtx *Context, svc
 
 	svc, err := j.Provider.InspectService(ctx, svcID)
 	if err != nil {
-		return fmt.Errorf("inspect service %s: %w", svcID, err)
+		return domain.Unrepeatable(fmt.Errorf("inspect service %s: %w", svcID, err))
 	}
 
 	startTime := time.Now()

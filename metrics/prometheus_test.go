@@ -288,7 +288,7 @@ func TestContainerMonitorMetrics(t *testing.T) {
 
 func TestJobRetryMetrics(t *testing.T) {
 	mc := NewCollector()
-	mc.RegisterRetryMetrics()
+	mc.InitDefaultMetrics()
 
 	// Test successful retry
 	mc.RecordJobRetry("test-job", 1, true)
@@ -309,11 +309,13 @@ func TestJobRetryMetrics(t *testing.T) {
 	}
 
 	// Test histogram recording
+	mc.RecordRetryDelay(1)
+	mc.RecordRetryDelay(2)
 	hist := mc.metrics["ofelia_job_retry_delay_seconds"].Histogram
 	if hist.Count != 2 {
 		t.Errorf("Expected 2 histogram observations, got %d", hist.Count)
 	}
-	// Sum should be 1 + 2 = 3 (attempt numbers used as proxy for delay)
+	// Sum should be 1 + 2 = 3
 	if hist.Sum != 3 {
 		t.Errorf("Expected histogram sum of 3, got %f", hist.Sum)
 	}

@@ -5,6 +5,7 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -75,4 +76,41 @@ func TestSDKDockerProvider_RecordsContainerWait(t *testing.T) {
 		assert.Len(t, recorder.waits, 1)
 		assert.Equal(t, []string{"wait_container"}, recorder.errors)
 	})
+}
+
+// Every caller of SubscribeEvents gets an error of the stream, which is counted
+// once, and the events before it.
+func TestSDKDockerProvider_CountsEventStreamErrors(t *testing.T) {
+	t.Parallel()
+	broken := errors.New("connection lost")
+	for name, want := range map[string]error{"error": broken, "end without an error": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client := mock.NewDockerClient()
+			client.Events().(*mock.EventService).OnSubscribe = func(context.Context, domain.EventFilter) (<-chan domain.Event, <-chan error) {
+				eventCh, errCh := make(chan domain.Event, 2), make(chan error, 1)
+				eventCh <- domain.Event{Action: "a"}
+				eventCh <- domain.Event{Action: "b"}
+				if want != nil {
+					errCh <- want
+				}
+				close(errCh)
+				close(eventCh)
+				return eventCh, errCh
+			}
+			recorder := &waitMetrics{}
+			events, errs := core.NewSDKDockerProviderFromClient(client, nil, recorder).SubscribeEvents(context.Background(), domain.EventFilter{})
+			var actions []string
+			for event := range events {
+				actions = append(actions, event.Action)
+			}
+			assert.Equal(t, []string{"a", "b"}, actions)
+			assert.Equal(t, want, <-errs, "the error is there once the events have ended")
+			if want != nil {
+				assert.Equal(t, []string{"subscribe_events"}, recorder.errors)
+			} else {
+				assert.Empty(t, recorder.errors)
+			}
+		})
+	}
 }

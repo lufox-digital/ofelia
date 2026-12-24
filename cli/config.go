@@ -34,7 +34,7 @@ const (
 )
 
 // JobSource indicates where a job configuration originated from.
-type JobSource string
+type JobSource = core.JobSource
 
 // Every job carries one of these so a reload can reconcile the two sources:
 // INI wins over labels — an INI job replaces a label-defined job of the same
@@ -42,9 +42,9 @@ type JobSource string
 // name. See reconcileParsedJob.
 const (
 	// JobSourceINI marks a job parsed from a [job-*] section of an INI file.
-	JobSourceINI JobSource = "ini"
+	JobSourceINI = core.JobSourceINI
 	// JobSourceLabel marks a job built from a container's ofelia.* labels.
-	JobSourceLabel JobSource = "label"
+	JobSourceLabel = core.JobSourceLabel
 )
 
 // Config contains the configuration
@@ -1571,6 +1571,16 @@ func (c *Config) dropComposeExecMaxRuntime(name string, j *core.ComposeJob) {
 		c.logger.Warn("max-runtime is ignored for a compose job with exec = true: an exec'd command cannot be stopped",
 			"job", name, "max-runtime", j.MaxRuntime)
 		j.MaxRuntime = 0
+	}
+}
+
+// dropComposeExecRetries removes max-retries from a compose job in exec mode:
+// nothing tells whether its command has ended, see core.ComposeJob.GetRetryConfig.
+func (c *Config) dropComposeExecRetries(name string, j *core.ComposeJob) {
+	if j.Exec && j.MaxRetries > 0 {
+		c.logger.Warn("max-retries is ignored for a compose job with exec = true: after a failure Ofelia cannot tell "+
+			"whether the command still runs", "job", name, "max-retries", j.MaxRetries)
+		j.MaxRetries = 0
 	}
 }
 

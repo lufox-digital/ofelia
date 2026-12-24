@@ -472,7 +472,7 @@ without re-registering as well: a run in progress is not cancelled, and the
 job keeps its history.
 Changes to `history-limit`, the retry settings, the workflow settings
 `depends-on`, `on-success` and `on-failure`, and parallelism take effect only
-after a restart. Label-defined jobs pass the same security policy on a reload
+after a restart, or when the job is re-registered for another change. Label-defined jobs pass the same security policy on a reload
 as on first registration.
 
 Because the Docker image defines an `ENTRYPOINT`, pass the scheduler

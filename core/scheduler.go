@@ -63,6 +63,25 @@ type Scheduler struct {
 	concurrencySem    *concurrencySemaphore // go-cron middleware semaphore
 	retryExecutor     *RetryExecutor
 	jobsByName        map[string]Job
+	// links holds the links between jobs that go-cron has, refusedLinks the
+	// errors of the others; see relink. linkMu guards them and
+	// dependenciesWired, and is taken after regMu and before mu.
+	linkMu       sync.Mutex
+	links        []dependencyEdge
+	refusedLinks map[string]bool
+	// starts holds the links from on-success and on-failure, joins what
+	// warnJoins reported about them. Guarded by linkMu.
+	starts []dependencyEdge
+	joins  map[string][]string
+	// starters maps a run that startNamedJob started (startedAt) to the name of
+	// the job behind it, until the run ends.
+	starters sync.Map
+	// chains holds, per chain of runs and child, the start that go-cron is to
+	// make, see claimChainStart. Guarded by linkMu.
+	chains map[string]map[string]*chainStart
+	// dependenciesWired is set once Start wired the dependencies of the jobs
+	// added before it.
+	dependenciesWired bool
 	disabledNames     map[string]struct{}
 	// unschedulable records jobs the scheduler refused, keyed by name with the
 	// reason as the value. A refused job never runs, and the only earlier trace
@@ -200,9 +219,10 @@ func newSchedulerInternal(
 		parser = parser.WithMinEveryInterval(minEveryInterval)
 	}
 
-	// Declare cronInstance before hooks so the OnWorkflowComplete closure
-	// can capture it by reference; the variable is assigned after cron.New().
+	// Declare cronInstance and s before hooks so the OnWorkflowComplete closure
+	// can capture them by reference; they are assigned after cron.New().
 	var cronInstance *cron.Cron
+	var s *Scheduler
 
 	// Configurable via SetMaxConcurrentJobs ([global] max-concurrent-jobs).
 	maxConcurrent := DefaultMaxConcurrentJobs
@@ -216,7 +236,7 @@ func newSchedulerInternal(
 	cronOpts := []cron.Option{
 		cron.WithParser(parser),
 		cron.WithLogger(cronUtils),
-		cron.WithChain(cron.Recover(cronUtils), concurrencyWrapper),
+		cron.WithChain(reportWorkflowResult, cron.Recover(cronUtils), concurrencyWrapper),
 		cron.WithCapacity(64), // pre-allocate for typical workloads
 	}
 
@@ -224,23 +244,27 @@ func newSchedulerInternal(
 		cronOpts = append(cronOpts, cron.WithClock(cronClock))
 	}
 
-	if metricsRecorder != nil {
-		hooks := cron.ObservabilityHooks{
-			OnJobStart: func(_ cron.EntryID, name string, _ time.Time) {
-				metricsRecorder.RecordJobStart(name)
-			},
-			OnJobComplete: func(_ cron.EntryID, name string, duration time.Duration, recovered any) {
-				metricsRecorder.RecordJobComplete(name, duration.Seconds(), recovered != nil)
-			},
-			OnSchedule: func(_ cron.EntryID, name string, _ time.Time) {
-				metricsRecorder.RecordJobScheduled(name)
-			},
-			OnWorkflowComplete: func(_ string, rootID cron.EntryID, results map[cron.EntryID]cron.JobResult) {
+	hooks := cron.ObservabilityHooks{
+		OnWorkflowComplete: func(id string, rootID cron.EntryID, results map[cron.EntryID]cron.JobResult) {
+			s.settleChain(id)
+			if metricsRecorder != nil {
 				recordWorkflowMetrics(cronInstance, metricsRecorder, rootID, results)
-			},
-		}
-		cronOpts = append(cronOpts, cron.WithObservability(hooks))
+			}
+		},
 	}
+	if metricsRecorder != nil {
+		hooks.OnJobStart = func(_ cron.EntryID, name string, _ time.Time) {
+			metricsRecorder.RecordJobStart(name)
+		}
+		hooks.OnJobComplete = func(_ cron.EntryID, name string, duration time.Duration, recovered any) {
+			panicked := recovered != nil && recovered != any(errWorkflowRunFailed)
+			metricsRecorder.RecordJobComplete(name, duration.Seconds(), panicked)
+		}
+		hooks.OnSchedule = func(_ cron.EntryID, name string, _ time.Time) {
+			metricsRecorder.RecordJobScheduled(name)
+		}
+	}
+	cronOpts = append(cronOpts, cron.WithObservability(hooks))
 
 	cronInstance = cron.New(cronOpts...)
 
@@ -249,13 +273,14 @@ func newSchedulerInternal(
 		clock = cronClock.FakeClock
 	}
 
-	s := &Scheduler{
+	s = &Scheduler{
 		Logger:            l,
 		cron:              cronInstance,
 		maxConcurrentJobs: maxConcurrent,
 		concurrencySem:    sem,
 		retryExecutor:     NewRetryExecutor(l),
 		jobsByName:        make(map[string]Job),
+		chains:            make(map[string]map[string]*chainStart),
 		disabledNames:     make(map[string]struct{}),
 		metricsRecorder:   metricsRecorder,
 		clock:             clock,
@@ -304,8 +329,14 @@ func (m *maxConcurrentSkipJob) Run() {
 // RunWithContext attempts to acquire a slot from the shared concurrencySemaphore
 // before delegating execution to the wrapped job. If no slot is immediately
 // available, the invocation is skipped and recorded as a skipped run of the
-// job (jobWrapper.skipOverLimit).
+// job (jobWrapper.skip).
 func (m *maxConcurrentSkipJob) RunWithContext(ctx context.Context) {
+	if w, ok := m.inner.(*jobWrapper); ok {
+		if !w.admitChainRun(ctx) {
+			return
+		}
+		setWorkflowJob(ctx, w)
+	}
 	// A job with durable schedule state runs its per-entry check first and
 	// then waits for a slot instead of being dropped here (ADR-005).
 	if w, ok := m.inner.(*jobWrapper); ok && w.durable() {
@@ -338,7 +369,7 @@ func (m *maxConcurrentSkipJob) RunWithContext(ctx context.Context) {
 		// A dropped fire is a run that does not happen, so it is recorded
 		// like a no-overlap skip rather than left to a Debug line.
 		if w, ok := m.inner.(*jobWrapper); ok {
-			w.skipOverLimit(ctx, m.sem.getCap())
+			w.skip(ctx, "skip: the global job limit is reached", "max-concurrent-jobs", m.sem.getCap())
 			return
 		}
 		m.logger.Info("skip", "reason", "max concurrent reached",
@@ -459,6 +490,44 @@ func (s *Scheduler) AddJobDisabled(j Job) error {
 	return s.addJob(j, true)
 }
 
+// entryOptions returns the go-cron options of an entry. The name is always one
+// of them, for the lookup by name.
+func entryOptions(j Job, disabled, runImmediately bool, tags []string) []cron.JobOption {
+	opts := []cron.JobOption{cron.WithName(j.GetName())}
+	if len(tags) > 0 {
+		opts = append(opts, cron.WithTags(tags...))
+	}
+	if runImmediately {
+		opts = append(opts, cron.WithRunImmediately())
+	}
+	if disabled {
+		opts = append(opts, cron.WithPaused())
+	}
+	return opts
+}
+
+// startsAfterLinking reports whether the run-on-startup run of j has to wait
+// until addJob linked j to its dependent jobs. Before the scheduler runs, Start
+// links all jobs first.
+func (s *Scheduler) startsAfterLinking(j Job) bool {
+	if !j.ShouldRunOnStartup() || !s.cron.IsRunning() {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.ContainsFunc(collectDependencyEdges(append(slices.Clone(s.Jobs), j), slog.New(slog.DiscardHandler)),
+		func(e dependencyEdge) bool { return e.parent == j.GetName() })
+}
+
+// startLinkedJob starts the run-on-startup run of a job that addJob linked to
+// its dependent jobs first.
+func (s *Scheduler) startLinkedJob(name string, id cron.EntryID) {
+	info := cron.RunInfo{ScheduledTime: s.now(), Trigger: cron.TriggerImmediate}
+	if err := s.cron.TriggerEntryWithInfo(id, info); err != nil {
+		s.Logger.Warn("could not start the run-on-startup run", "job", name, "error", err)
+	}
+}
+
 // addJob reconciles retained state before making the new cron entry live,
 // then binds its wrapper to the name gate before launching any deferred occurrence.
 func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
@@ -467,17 +536,9 @@ func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
 		return ErrEmptySchedule
 	}
 
-	// Build job options: always include name for O(1) lookup
-	opts := []cron.JobOption{cron.WithName(j.GetName())}
-	if len(tags) > 0 {
-		opts = append(opts, cron.WithTags(tags...))
-	}
-	if j.ShouldRunOnStartup() {
-		opts = append(opts, cron.WithRunImmediately())
-	}
-	if disabled {
-		opts = append(opts, cron.WithPaused())
-	}
+	// The first run of a job with dependent jobs waits until they are linked.
+	startAfterLinking := !disabled && s.startsAfterLinking(j)
+	opts := entryOptions(j, disabled, j.ShouldRunOnStartup() && !startAfterLinking, tags)
 
 	// Apply global middlewares BEFORE adding to cron, because WithRunImmediately()
 	// may cause the job to execute immediately after AddJob returns — before we'd
@@ -522,6 +583,12 @@ func (s *Scheduler) addJob(j Job, disabled bool, tags ...string) error {
 	// would stay degraded until a restart.
 	delete(s.unschedulable, j.GetName())
 	s.mu.Unlock()
+	s.linkMu.Lock()
+	s.relinkRunning()
+	s.linkMu.Unlock()
+	if startAfterLinking {
+		s.startLinkedJob(j.GetName(), id)
+	}
 	if launch != nil {
 		s.launch(launch)
 	} else if evaluated {
@@ -573,6 +640,9 @@ func (s *Scheduler) RemoveJob(j Job) error {
 	// but that has not reached the gate yet is then refused instead of
 	// starting after the removal returned.
 	s.gate.retire(name)
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	s.unlink(name)
 	s.cron.RemoveByName(name)
 	s.mu.Lock()
 	// By name: the cron entry of the name is gone, and UpdateJob may have
@@ -590,6 +660,7 @@ func (s *Scheduler) RemoveJob(j Job) error {
 	delete(s.disabledNames, j.GetName())
 	s.Removed = append(s.Removed, j)
 	s.mu.Unlock()
+	s.relinkRunning()
 	return nil
 }
 
@@ -607,11 +678,14 @@ func (s *Scheduler) RemoveJobsByTag(tag string) int {
 		s.gate.retire(entry.Name)
 	}
 
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
 	// Remove from cron using O(1) tag removal
 	count := s.cron.RemoveByTag(tag)
 	s.regMu.Unlock()
 
 	// Update our internal state
+	defer s.relinkRunning()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -666,6 +740,7 @@ func (s *Scheduler) GetJobsByTag(tag string) []Job {
 // Starting an already-running scheduler is handled by go-cron and does not
 // double-start the loop.
 func (s *Scheduler) Start() error {
+	s.linkMu.Lock()
 	s.mu.Lock()
 
 	// Build job name lookup map
@@ -675,17 +750,20 @@ func (s *Scheduler) Start() error {
 
 	// Wire dependency edges into go-cron using native DAG engine.
 	// This must happen after all jobs are added to cron but before Start().
+	// addJob links the jobs that are added from now on.
+	s.dependenciesWired = true
 	//
-	// BuildWorkflowDependencies errors are non-fatal: jobs without dependencies
+	// Link errors are non-fatal: jobs without dependencies
 	// continue to run on their cron schedule even if DAG wiring fails.
 	// This prevents a misconfigured dependency from taking down all scheduling.
-	if err := BuildWorkflowDependencies(s.cron, s.Jobs, s.Logger); err != nil {
+	if err := s.relink(s.Jobs); err != nil {
 		s.Logger.Error(fmt.Sprintf("Failed to build workflow dependencies: %v. "+
-			"Jobs without dependencies will still run, but workflows may not execute as expected", err))
+			"The other dependencies work; a missing job is linked when it is registered", err))
 	}
 
 	jobs := slices.Clone(s.Jobs)
 	s.mu.Unlock()
+	s.linkMu.Unlock()
 	s.renewWatchers()
 
 	// Jobs with durable schedule state are evaluated against their records
@@ -1086,6 +1164,9 @@ func (s *Scheduler) UpdateJob(name string, newSchedule string, newJob Job) error
 	if err := s.applyUpdatedJob(name, newJob); err != nil {
 		return err
 	}
+	s.linkMu.Lock()
+	s.relinkRunning()
+	s.linkMu.Unlock()
 
 	s.Logger.Info(fmt.Sprintf("Job updated %q - %q", name, newSchedule))
 	return nil
@@ -1569,6 +1650,7 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			w.s.Logger.Error("Job panicked", "job", w.j.GetName(), "recover", r)
+			setWorkflowResult(ctx, cron.ResultFailure)
 		}
 	}()
 
@@ -1646,13 +1728,13 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	recordEnd, returned := w.s.observeRun(e), false
 	defer func() { recordEnd(!returned) }()
 
-	// Execute with retry logic
-	err = w.s.retryExecutor.ExecuteWithRetry(w.j, jctx, func(c *Context) error {
-		return c.Next()
-	})
+	// Next records a failure on the execution. Retries happen inside it, see
+	// Context.runJob.
+	err = jctx.Next() //nolint:contextcheck // jctx carries boundedCtx
 
 	w.stop(jctx, err)
 	returned = true
+	setWorkflowResult(ctx, workflowResult(jctx.Execution))
 
 	if durableRun {
 		outcome = runOutcome(ctx, err, jctx.Execution)
@@ -1664,21 +1746,20 @@ func (w *jobWrapper) runWithCtx(ctx context.Context) {
 	}
 }
 
-// skipOverLimit records a fire that the global job limit dropped. The job does
-// not run. The fire becomes a skipped run in the job's history, the
-// middlewares that run after an execution stopped (notifications, save)
-// receive it as they receive a no-overlap skip, and a Warn line names the job,
-// so the drop is visible at the default log level.
+// skip records a fire that does not run the job, for example because of the
+// global job limit, and logs msg with attrs as the reason. The fire becomes a
+// skipped run in the job's history, the middlewares that run after an execution
+// stopped (notifications, save) receive it as they receive a no-overlap skip,
+// and a Warn line names the job, so the drop is visible at the default log level.
 //
 // A fire of a registration that was removed or replaced after go-cron
 // dispatched it records nothing, as passGate refuses it on the run path.
-func (w *jobWrapper) skipOverLimit(ctx context.Context, limit int) {
+func (w *jobWrapper) skip(ctx context.Context, msg string, attrs ...any) {
 	if w.s.gate.isRetired(w) {
 		w.s.Logger.Debug("skip: the job was removed or replaced", "job", w.j.GetName())
 		return
 	}
-	w.s.Logger.Warn("skip: the global job limit is reached",
-		"job", w.j.GetName(), "max-concurrent-jobs", limit)
+	w.s.Logger.Warn(msg, append([]any{"job", w.j.GetName()}, attrs...)...)
 
 	e, err := NewExecution()
 	if err != nil {
@@ -1690,7 +1771,7 @@ func (w *jobWrapper) skipOverLimit(ctx context.Context, limit int) {
 	jctx := NewContextWithContext(ctx, w.s, w.j, e)
 	jctx.Start()
 	jctx.Stop(ErrSkippedExecution)
-	_ = jctx.Next() // runs only the middlewares that continue on stop
+	_ = jctx.Next() //nolint:contextcheck // jctx carries ctx; runs only the middlewares that continue on stop
 	w.publish(jctx)
 }
 

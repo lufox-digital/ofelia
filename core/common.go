@@ -170,10 +170,20 @@ func (c *Context) doNext() error {
 	}
 
 	c.executed = true
-	if err := c.Job.Run(c); err != nil {
+	if err := c.runJob(); err != nil {
 		return fmt.Errorf("job run: %w", err)
 	}
 	return nil
+}
+
+// runJob runs the job and, when it has retries configured, repeats it after a
+// failure. The loop sits here, inside the middleware chain, so that the
+// middlewares act once per run, on its final result.
+func (c *Context) runJob() error {
+	if c.Scheduler == nil || c.Scheduler.retryExecutor == nil {
+		return c.Job.Run(c) //nolint:wrapcheck // doNext wraps it
+	}
+	return c.Scheduler.retryExecutor.ExecuteWithRetry(c.Job, c, c.Job.Run)
 }
 
 func (c *Context) getNext() (Middleware, bool) {
@@ -309,6 +319,17 @@ func (e *Execution) GetStderr() string {
 		return e.ErrorStream.String()
 	}
 	return e.CapturedStderr
+}
+
+// resetOutput drops the output written so far, so that the next attempt of a
+// retried job starts with empty streams.
+func (e *Execution) resetOutput() {
+	if e.OutputStream != nil {
+		e.OutputStream.Reset()
+	}
+	if e.ErrorStream != nil {
+		e.ErrorStream.Reset()
+	}
 }
 
 // Cleanup returns execution buffers to the pool for reuse

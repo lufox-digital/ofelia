@@ -26,16 +26,23 @@ type BareJob struct {
 	// RunOnStartup controls whether the job is executed once immediately when the scheduler starts,
 	// before regular cron-based scheduling begins. This is a boolean flag with a default value of false.
 	// Startup executions are dispatched in non-blocking goroutines so they do not delay scheduler startup.
-	RunOnStartup     bool     `default:"false" gcfg:"run-on-startup" mapstructure:"run-on-startup" hash:"true"`
-	HistoryLimit     int      `default:"10"`
-	MaxRetries       int      `default:"0"`                                  // Maximum number of retry attempts (0 = no retries)
-	RetryDelayMs     int      `default:"1000"`                               // Initial retry delay in milliseconds
-	RetryExponential bool     `default:"true"`                               // Use exponential backoff for retries
-	RetryMaxDelayMs  int      `default:"60000"`                              // Maximum retry delay in milliseconds (1 minute)
-	Dependencies     []string `gcfg:"depends-on" mapstructure:"depends-on,"` // Jobs that must complete first
-	OnSuccess        []string `gcfg:"on-success" mapstructure:"on-success,"` // Jobs to trigger on success
-	OnFailure        []string `gcfg:"on-failure" mapstructure:"on-failure,"` // Jobs to trigger on failure
-	AllowParallel    bool     `default:"true"`                               // Allow job to run in parallel with others
+	RunOnStartup bool `default:"false" gcfg:"run-on-startup" mapstructure:"run-on-startup" hash:"true"`
+	HistoryLimit int  `default:"10"`
+	// MaxRetries is how many times a failed run is attempted again.
+	MaxRetries int `gcfg:"max-retries" mapstructure:"max-retries" default:"0"`
+	// RetryDelayMs is the wait before the first retry in milliseconds.
+	RetryDelayMs int `gcfg:"retry-delay-ms" mapstructure:"retry-delay-ms" default:"1000"`
+	// RetryExponential doubles the wait before each further retry. It is a
+	// pointer because defaults are set after decoding, where an explicit false
+	// would look like an unset field.
+	RetryExponential *bool `gcfg:"retry-exponential" mapstructure:"retry-exponential" default:"true"`
+	// RetryMaxDelayMs is the longest exponential wait in milliseconds.
+	RetryMaxDelayMs int `gcfg:"retry-max-delay-ms" mapstructure:"retry-max-delay-ms" default:"60000"`
+
+	Dependencies  []string `gcfg:"depends-on" mapstructure:"depends-on,"` // Jobs that must complete first
+	OnSuccess     []string `gcfg:"on-success" mapstructure:"on-success,"` // Jobs to trigger on success
+	OnFailure     []string `gcfg:"on-failure" mapstructure:"on-failure,"` // Jobs to trigger on failure
+	AllowParallel bool     `default:"true"`                               // Allow job to run in parallel with others
 
 	middlewareContainer
 	running atomic.Int32
