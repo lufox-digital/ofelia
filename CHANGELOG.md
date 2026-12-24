@@ -21,7 +21,9 @@ start the jobs that they name, and `enable-metrics` serves Prometheus metrics.
    `on-failure` jobs did not run and do now; after a failure, `on-success` jobs
    and jobs with `depends-on` do not run any more. A job that several jobs name
    in `on-success` runs after each of them. For one run after all of them, name
-   them in its `depends-on` and remove the `on-success` lines.
+   them in its `depends-on` and remove the `on-success` lines. This works for jobs
+   that run in one chain, that is, that the same job starts; jobs with schedules
+   of their own have a chain each.
 3. **Remove negative values of `retry-delay-ms` and `retry-max-delay-ms`.** A
    job with one is refused; the other jobs run.
 4. **Allow `/events` in a proxy in front of the Docker socket** if a
@@ -50,7 +52,7 @@ start the jobs that they name, and `enable-metrics` serves Prometheus metrics.
   value in the INI file reaches the jobs that inherit it: INI jobs with the
   reload, label jobs with the next container event
   ([#1055](https://github.com/lufox-digital/ofelia/issues/1055)).
-- **A job that several jobs name in `on-failure` or `on-success` starts after each of them.** It used to start only when all of them ran in one chain and met their condition, so a shared alert job never started. **If several jobs name one job in `on-success`, that job now runs once per naming job instead of once after all of them. For one run after all, name them in the `depends-on` of that job and remove the `on-success` lines;** Ofelia logs a warning for each such job when it loads the configuration. A job with `depends-on` that is also named in `on-success` or `on-failure` starts through either. A start that `no-overlap` or `max-concurrent-jobs` refuses is a skipped run in the history, and the log names the job behind it. [Job Dependencies](docs/CONFIGURATION.md#job-dependencies) has the details ([#1072](https://github.com/lufox-digital/ofelia/issues/1072))
+- **A job that several jobs name in `on-failure` or `on-success` starts after each of them.** It used to start only when all of them ran in one chain and met their condition, so a shared alert job never started. **If several jobs name one job in `on-success`, that job now runs once per naming job instead of once after all of them. For one run after all, name them in the `depends-on` of that job and remove the `on-success` lines, if they run in one chain;** Ofelia logs a warning for each such job when it loads the configuration. A job with `depends-on` that is also named in `on-success` or `on-failure` starts through either. A start that `no-overlap` or `max-concurrent-jobs` refuses is a skipped run in the history, and the log names the job behind it. [Job Dependencies](docs/CONFIGURATION.md#job-dependencies) has the details ([#1072](https://github.com/lufox-digital/ofelia/issues/1072))
 - `ofelia validate` reports all errors of a file in one run and says which of
   them the daemon tolerates. Before, a rejected Compose project, a strict
   validation error or an invalid `log-level` hid the errors after it, such as a
