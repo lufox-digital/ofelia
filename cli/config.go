@@ -573,7 +573,7 @@ func logUnknownKeyWarnings(logger *slog.Logger, filename string, res *parseResul
 // behavior is at parity with the job-section path (issue #678).
 func logSectionUnknownKeyWarnings(logger *slog.Logger, section string, unknownKeys, knownKeys []string, filename string) {
 	for _, key := range unknownKeys {
-		suggestion := findClosestMatch(key, knownKeys)
+		key, suggestion := describeUnknownKey(key, knownKeys)
 		var msg string
 		switch {
 		case suggestion != "" && filename != "":
@@ -595,6 +595,21 @@ func logSectionUnknownKeyWarnings(logger *slog.Logger, section string, unknownKe
 			logger.Warn(msg, "key", key)
 		}
 	}
+}
+
+// describeUnknownKey returns how to show an unknown key in the log, and the
+// known key it resembles, or "". A key with white space in it is usually a line
+// without its "=", and the text after the white space is the value, which can be
+// a secret. Of such a key only a known key that it starts with is shown.
+func describeUnknownKey(key string, knownKeys []string) (shown, suggestion string) {
+	words := strings.Fields(key)
+	if len(words) < 2 {
+		return key, findClosestMatch(key, knownKeys)
+	}
+	if known := findClosestMatch(words[0], knownKeys); known != "" {
+		return known + " (rest hidden)", ""
+	}
+	return "(hidden, contains white space)", ""
 }
 
 // globalKnownKeys returns the list of valid mapstructure keys for the [global]
@@ -637,7 +652,7 @@ func logJobUnknownKeyWarnings(logger *slog.Logger, unknownJobs []jobUnknownKeys,
 	for _, job := range unknownJobs {
 		knownKeys := getKnownKeysForJobType(job.JobType)
 		for _, key := range job.UnknownKeys {
-			suggestion := findClosestMatch(key, knownKeys)
+			key, suggestion := describeUnknownKey(key, knownKeys)
 			logger.Warn(jobUnknownKeyMessage(key, job.JobType, job.JobName, filename, suggestion))
 		}
 	}

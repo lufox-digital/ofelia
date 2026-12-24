@@ -140,8 +140,17 @@ type Loader interface {
 // environment for interpolation, as the docker CLI does.
 type ComposeGoLoader struct{}
 
-// Load reads, merges and interpolates the project, then extracts its jobs.
+// Load reads, merges and interpolates the project, then extracts its jobs. An
+// error does not quote the files of the project (see loadError).
 func (ComposeGoLoader) Load(ctx context.Context, spec Spec) (*Project, error) {
+	project, err := loadProject(ctx, spec)
+	if err != nil {
+		return nil, loadError(spec, err)
+	}
+	return project, nil
+}
+
+func loadProject(ctx context.Context, spec Spec) (*Project, error) {
 	if len(spec.Files) == 0 {
 		return nil, fmt.Errorf("%w %q: no compose file configured", ErrInvalidSpec, spec.Name)
 	}

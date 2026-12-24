@@ -57,6 +57,16 @@ func (v *Validator) AddError(field string, value any, message string) {
 	})
 }
 
+// hiddenValue stands for the value of a secret setting in an error.
+const hiddenValue = "hidden"
+
+// hideValues removes the values from the errors starting at index first.
+func (v *Validator) hideValues(first int) {
+	for i := range v.errors[first:] {
+		v.errors[first+i].Value = hiddenValue
+	}
+}
+
 // HasErrors returns true if there are validation errors
 func (v *Validator) HasErrors() bool {
 	return len(v.errors) > 0
@@ -258,7 +268,10 @@ func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob
 		}
 
 		// Validate based on field type and value
-		cv.validateField(v, field, fieldCtx{parent: val, path: fieldPath, defaultTag: defaultTag, inJob: inJob})
+		cv.validateField(v, field, fieldCtx{
+			parent: val, path: fieldPath, defaultTag: defaultTag, inJob: inJob,
+			secret: fieldType.Tag.Get("json") == "-",
+		})
 	}
 }
 
@@ -322,13 +335,20 @@ type fieldCtx struct {
 	// would demand nearly every key a job can carry. What a job genuinely
 	// needs is stated in jobRequirements and checked separately.
 	inJob bool
+	// secret marks a setting whose value must not be shown. The tag json:"-"
+	// says so, which keeps it out of the web API and of validate's output.
+	secret bool
 }
 
 // validateField validates individual fields based on their type and tags
 func (cv *Validator2) validateField(v *Validator, field reflect.Value, ctx fieldCtx) {
 	switch field.Kind() {
 	case reflect.String:
+		first := len(v.errors)
 		cv.validateStringField(v, field, ctx)
+		if ctx.secret {
+			v.hideValues(first)
+		}
 	case reflect.Int, reflect.Int64:
 		cv.validateIntField(v, field, ctx.path)
 	case reflect.Slice:
