@@ -79,10 +79,11 @@ func TestValidateSchedule_LikeTheScheduler(t *testing.T) {
 }
 
 // The daemon leaves out a job-local whose command is empty or holds spaces only.
-func TestValidateShellCommand(t *testing.T) {
+func TestShellCommandPrompt(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validateShellCommand("echo hello"))
+	validate := shellCommandPrompt().Validate
+	require.NoError(t, validate("echo hello"))
 	for _, command := range []string{"", "   ", "\t"} {
-		require.Error(t, validateShellCommand(command), "%q", command)
+		require.Error(t, validate(command), "%q", command)
 	}
 }

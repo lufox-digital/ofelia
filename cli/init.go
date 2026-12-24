@@ -466,10 +466,7 @@ func (c *InitCommand) promptLocalJob() (*localJobConfig, error) {
 	}
 
 	// Command
-	commandPrompt := promptui.Prompt{
-		Label:    "Shell command to run",
-		Validate: validateShellCommand,
-	}
+	commandPrompt := shellCommandPrompt()
 	job.Command, err = commandPrompt.Run()
 	if err != nil {
 		return nil, err //nolint:wrapcheck // promptui errors are user interaction failures, not internal errors
@@ -488,12 +485,18 @@ func (c *InitCommand) promptLocalJob() (*localJobConfig, error) {
 	return job, nil
 }
 
-// validateShellCommand refuses a command with which the daemon leaves the job out.
-func validateShellCommand(command string) error {
-	if strings.TrimSpace(command) == "" {
-		return fmt.Errorf("command cannot be empty")
+// shellCommandPrompt asks for the command of a job-local. It refuses a command
+// with which the daemon leaves the job out.
+func shellCommandPrompt() promptui.Prompt {
+	return promptui.Prompt{
+		Label: "Shell command to run",
+		Validate: func(command string) error {
+			if strings.TrimSpace(command) == "" {
+				return fmt.Errorf("command cannot be empty")
+			}
+			return nil
+		},
 	}
-	return nil
 }
 
 // validateSchedule accepts the schedules that the scheduler accepts.
