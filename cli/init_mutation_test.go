@@ -56,10 +56,10 @@ func TestValidateScheduleMutationCoverage(t *testing.T) {
 		{"5-field steps", "*/5 */2 * * *", false},
 		{"5-field lists", "0,15,30,45 * * * *", false},
 
-		// 6-field cron expressions (NOT supported - parser requires exactly 5 fields)
-		{"6-field with seconds", "0 * * * * *", true},
-		{"6-field all stars", "* * * * * *", true},
-		{"6-field specific", "30 0 0 1 1 *", true},
+		// 6-field cron expressions: the first field is the second
+		{"6-field with seconds", "0 * * * * *", false},
+		{"6-field all stars", "* * * * * *", false},
+		{"6-field specific", "30 0 0 1 1 *", false},
 
 		// Invalid cron - field count
 		{"4 fields only", "* * * *", true},
