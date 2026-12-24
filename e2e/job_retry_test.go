@@ -6,6 +6,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,19 +61,28 @@ echo "attempt $n"
 	if n := lines("e2e-retry-manual"); n != 3 {
 		t.Errorf("the manual job ran %d times, want 3", n)
 	}
-	// The report is written after the last attempt has ended.
-	report := func() string {
-		saved, _ := filepath.Glob(filepath.Join(reports, "*.stdout.log"))
-		var out strings.Builder
-		for _, path := range saved {
-			data, _ := os.ReadFile(path)
-			out.Write(data)
+	// The report is written after the last attempt has ended, once per run.
+	report := func() error {
+		saved, err := filepath.Glob(filepath.Join(reports, "*.stdout.log"))
+		if err != nil || len(saved) != 1 {
+			return fmt.Errorf("%d reports %q (%v), want one", len(saved), saved, err)
 		}
-		return strings.TrimSpace(out.String())
+		out, err := os.ReadFile(saved[0])
+		if err != nil {
+			return fmt.Errorf("read the report: %w", err)
+		}
+		if got := strings.TrimSpace(string(out)); got != "attempt 3" {
+			return fmt.Errorf("the report holds %q, want the output of the last attempt", got)
+		}
+		return nil
 	}
-	for deadline := time.Now().Add(15 * time.Second); report() != "attempt 3"; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := report()
+		if err == nil {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the reports hold %q, want one with the output of the last attempt", report())
+			t.Fatal(err)
 		}
 	}
 	waitForSamples(t, daemon, addr, map[string]float64{

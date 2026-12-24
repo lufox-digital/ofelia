@@ -20,6 +20,9 @@ import (
 
 var errLinkTest = errors.New("failed")
 
+// linkWait bounds each wait for something that has to happen.
+const linkWait = 30 * time.Second
+
 // linkedJob describes a job of a test. It fails when fails is set.
 type linkedJob struct {
 	name                            string
@@ -87,7 +90,7 @@ func (f *linkFixture) runs(t *testing.T, names ...string) map[string]int {
 	t.Helper()
 	for _, name := range names {
 		require.NoError(t, f.RunJob(context.Background(), name))
-		f.settle()
+		f.settle(t)
 	}
 	counts := map[string]int{}
 	for name, j := range f.jobs {
@@ -98,18 +101,50 @@ func (f *linkFixture) runs(t *testing.T, names ...string) map[string]int {
 	return counts
 }
 
-// settle waits until no job has started for 100ms.
-func (f *linkFixture) settle() {
-	total := func() (n int32) {
+// settle waits until every run has ended and none is about to start.
+func (f *linkFixture) settle(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, f.idle, linkWait, time.Millisecond, "runs are still in progress")
+}
+
+// idle reports whether no run is in progress or about to start. A run hands over
+// to the next one before it ends, through a chain of go-cron or an entry in
+// starters, so the runs come first. A job that has started in the meantime makes
+// the answer void.
+func (f *linkFixture) idle() bool {
+	started := func() (n int32) {
 		for _, j := range f.jobs {
 			n += j.attempts.Load()
 		}
 		return n
 	}
-	for before := int32(-1); before != total(); {
-		before = total()
-		time.Sleep(100 * time.Millisecond)
+	before := started()
+	for _, e := range f.cron.Entries() {
+		if f.cron.IsJobRunning(e.ID) {
+			return false
+		}
 	}
+	if len(f.cron.ActiveWorkflows()) > 0 {
+		return false
+	}
+	f.linkMu.Lock()
+	chains := len(f.chains)
+	f.linkMu.Unlock()
+	return chains == 0 && f.leftStarters() == 0 && before == started()
+}
+
+// leftStarters counts the runs that the scheduler started and that have not ended.
+func (f *linkFixture) leftStarters() (n int) {
+	f.starters.Range(func(any, any) bool { n++; return true })
+	return n
+}
+
+// result returns the result of a job in the only active chain.
+func (f *linkFixture) result(name string) cron.JobResult {
+	if chains := f.cron.ActiveWorkflows(); len(chains) == 1 {
+		return chains[0].Results[f.cron.EntryByName(name).ID]
+	}
+	return cron.ResultPending
 }
 
 // The job that names another one in on-success or on-failure decides alone.
@@ -304,7 +339,7 @@ func TestStartLinks_RefusedStartIsVisible(t *testing.T) {
 			f.jobs["alert"].run, f.jobs["report"].run = block, block
 
 			require.NoError(t, f.RunJob(context.Background(), "a"))
-			require.Eventually(t, func() bool { return len(f.log.lines("was skipped")) == 1 }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return len(f.log.lines("was skipped")) == 1 }, linkWait, time.Millisecond)
 			close(release)
 			ran, skipped := "alert", "report"
 			if f.jobs["alert"].GetLastRun() != nil && f.jobs["alert"].GetLastRun().Skipped {
@@ -314,12 +349,8 @@ func TestStartLinks_RefusedStartIsVisible(t *testing.T) {
 				f.log.lines("was skipped"))
 			require.Len(t, f.jobs[skipped].GetHistory(), 1)
 			assert.True(t, f.jobs[skipped].GetHistory()[0].Skipped)
-			require.Eventually(t, func() bool { return f.jobs[ran].GetLastRun() != nil }, 5*time.Second, time.Millisecond)
-			require.Eventually(t, func() bool {
-				left := 0
-				f.starters.Range(func(any, any) bool { left++; return true })
-				return left == 0
-			}, 5*time.Second, time.Millisecond, "the name of the starting job is dropped after the run")
+			require.Eventually(t, func() bool { return f.jobs[ran].GetLastRun() != nil }, linkWait, time.Millisecond)
+			require.Eventually(t, func() bool { return f.leftStarters() == 0 }, linkWait, time.Millisecond, "the name of the starting job is dropped after the run")
 		})
 	}
 }
@@ -341,7 +372,7 @@ func TestStartLinks_AtTheSameMoment(t *testing.T) {
 	for _, spec := range specs[1:] {
 		require.NoError(t, f.RunJob(context.Background(), spec.name))
 	}
-	f.settle()
+	f.settle(t)
 	assert.EqualValues(t, parents, f.jobs["alert"].attempts.Load())
 	assert.Empty(t, f.log.lines("was skipped"))
 }
@@ -424,7 +455,7 @@ func chainOfTwo(t *testing.T, more ...linkedJob) (f *linkFixture, first, second 
 	require.NoError(t, f.RunJob(context.Background(), "root"))
 	require.Eventually(t, func() bool {
 		return f.jobs["first"].attempts.Load() == 1 && f.jobs["second"].attempts.Load() == 1
-	}, 5*time.Second, time.Millisecond)
+	}, linkWait, time.Millisecond)
 	return f, first, second
 }
 
@@ -437,14 +468,14 @@ func TestStartLinks_LinkMovesInTheMiddleOfAChain(t *testing.T) {
 			t.Parallel()
 			f, first, second := chainOfTwo(t)
 			close(first)
-			require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 1 }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 1 }, linkWait, time.Millisecond)
 			if removeFirst {
 				require.NoError(t, f.RemoveJob(f.jobs["first"]))
 			} else {
 				require.NoError(t, f.AddJob(&BareJob{Name: "a", Schedule: TriggeredSchedule, OnSuccess: []string{"alert"}}))
 			}
 			close(second)
-			f.settle()
+			f.settle(t)
 			assert.EqualValues(t, 2, f.jobs["alert"].attempts.Load())
 		})
 	}
@@ -455,12 +486,17 @@ func TestStartLinks_LinkMovesInTheMiddleOfAChain(t *testing.T) {
 func TestStartLinks_LinkMovesDuringTheStartedRun(t *testing.T) {
 	t.Parallel()
 	f, first, second := chainOfTwo(t)
-	f.jobs["alert"].run = func(ctx *Context, _ int) error { <-ctx.RunContext().Done(); return ctx.RunContext().Err() }
+	release := make(chan struct{})
+	end := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(end)
+	f.jobs["alert"].run = func(*Context, int) error { <-release; return nil }
 	close(first)
-	require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 1 }, linkWait, time.Millisecond)
 	require.NoError(t, f.RemoveJob(f.jobs["first"]))
 	close(second)
-	f.settle()
+	require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 2 }, linkWait, time.Millisecond)
+	end()
+	f.settle(t)
 	assert.EqualValues(t, 2, f.jobs["alert"].attempts.Load())
 }
 
@@ -471,15 +507,14 @@ func TestStartLinks_LinkMovesAfterASkip(t *testing.T) {
 	t.Parallel()
 	f, first, second := chainOfTwo(t, linkedJob{name: "slow", dependsOn: []string{"root"}})
 	first <- errLinkTest
-	require.Eventually(t, func() bool {
-		chains := f.cron.ActiveWorkflows()
-		return len(chains) == 1 && chains[0].Results[f.cron.EntryByName("alert").ID] == cron.ResultSkipped
-	}, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return f.result("alert") == cron.ResultSkipped }, linkWait, time.Millisecond)
 	require.NoError(t, f.RemoveJob(f.jobs["first"]))
 	close(second)
-	f.settle()
-	assert.EqualValues(t, 1, f.jobs["alert"].attempts.Load())
+	require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 1 }, linkWait, time.Millisecond)
 	assert.Len(t, f.cron.ActiveWorkflows(), 1, "slow still runs")
+	require.NoError(t, f.RemoveJob(f.jobs["slow"]))
+	f.settle(t)
+	assert.EqualValues(t, 1, f.jobs["alert"].attempts.Load())
 }
 
 // The link moves to second after second has started alert itself and before
@@ -491,7 +526,7 @@ func TestStartLinks_LinkMovesToAnEndedRun(t *testing.T) {
 	f.SetClock(clock)
 	clock.armed.Store(true)
 	close(second)
-	f.settle()
+	f.settle(t)
 	assert.False(t, clock.armed.Load())
 	assert.EqualValues(t, 1, f.jobs["alert"].attempts.Load())
 	assert.Empty(t, f.log.lines("was skipped"))
@@ -509,10 +544,11 @@ func TestStartLinks_LinkMovesAwayFromAnEndedRun(t *testing.T) {
 	f.SetClock(clock)
 	clock.armed.Store(true) // first starts report itself, as e holds the link of go-cron
 	close(first)
-	f.settle()
+	require.Eventually(t, func() bool { return f.result("first") == cron.ResultSuccess }, linkWait, time.Millisecond)
 	assert.False(t, clock.armed.Load())
 	close(second)
-	f.settle()
+	require.Eventually(t, func() bool { return f.jobs["alert"].attempts.Load() == 2 }, linkWait, time.Millisecond)
+	f.settle(t)
 	assert.EqualValues(t, 2, f.jobs["alert"].attempts.Load())
 	f.linkMu.Lock()
 	defer f.linkMu.Unlock()
@@ -548,20 +584,15 @@ func TestDependsOn_NeedsEveryParentOfTheChain(t *testing.T) {
 	root := []string{"root"}
 	f := startLinked(t, 0, linkedJob{name: "root"}, linkedJob{name: "a", dependsOn: root}, linkedJob{name: "b", dependsOn: root},
 		linkedJob{name: "d", dependsOn: []string{"a", "b"}}, linkedJob{name: "x", onSuccess: []string{"d"}})
-	end := make(chan struct{})
-	f.jobs["b"].run = func(*Context, int) error { <-end; return f.cron.RemoveDependencyByName("d", "a") }
-	f.jobs["a"].run = func(ctx *Context, _ int) error {
-		<-end
-		select { // a ends after b
-		case <-time.After(200 * time.Millisecond):
-		case <-ctx.RunContext().Done():
-		}
-		return nil
-	}
+	release := make(chan struct{})
+	endA := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(endA)
+	f.jobs["a"].run = func(*Context, int) error { <-release; return nil }
+	f.jobs["b"].run = func(*Context, int) error { return f.cron.RemoveDependencyByName("d", "a") }
 	require.NoError(t, f.RunJob(context.Background(), "root"))
-	require.Eventually(t, func() bool { return f.jobs["a"].Running() == 1 && f.jobs["b"].Running() == 1 }, 5*time.Second, time.Millisecond)
-	close(end)
-	require.Eventually(t, func() bool { return len(f.cron.ActiveWorkflows()) == 0 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(f.log.lines("was skipped")) == 1 }, linkWait, time.Millisecond, "the end of b starts d")
+	endA()
+	f.settle(t)
 	assert.Zero(t, f.jobs["d"].attempts.Load())
 	require.Len(t, f.jobs["d"].GetHistory(), 1)
 	assert.True(t, f.jobs["d"].GetHistory()[0].Skipped)
