@@ -199,7 +199,16 @@ From labels, a job can mount named volumes. Host paths such as
 `/tmp/test:/tmp/test:rw` need `allow-host-jobs-from-labels = true` in the INI
 file; otherwise Ofelia drops the job and logs an error.
 
+Docker creates a named volume that belongs to `root`, while the job runs as `nobody`
+unless `user` or `default-user` says otherwise, and then cannot write to the volume.
+Give the volume to that user once, before the first run. The same holds for a host
+directory that `nobody` cannot write to, such as `/tmp/test` in the INI example if Docker
+creates it.
+
 ```sh
+# Once: create the volume and give it to the user of the job
+docker run --rm -v test-data:/tmp/test alpine:latest chown nobody /tmp/test
+
 docker run -it --rm \
     -v /var/run/docker.sock:/var/run/docker.sock:ro \
     --label ofelia.enabled=true \

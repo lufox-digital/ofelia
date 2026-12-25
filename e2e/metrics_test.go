@@ -150,8 +150,13 @@ depends-on = e2e-parent
 	if err := daemon.waitForLog(`registered \"e2e-added\"`, 10*time.Second); err != nil {
 		t.Fatalf("reload: %v\nstdout=%s", err, daemon.stdout.String())
 	}
+	// A run of e2e-parent or e2e-child that the reload cancels counts as failed,
+	// so the count is read once no run is left.
+	waitForSamples(t, daemon, addr, map[string]float64{"ofelia_jobs_running": 0})
+	_, settled := scrape(t, addr)
+	failed := settled["ofelia_jobs_failed_total"]
 	runJob(t, addr, "e2e-added")
-	body := waitForSamples(t, daemon, addr, map[string]float64{"ofelia_jobs_failed_total": 2, "ofelia_jobs_running": 0})
+	body := waitForSamples(t, daemon, addr, map[string]float64{"ofelia_jobs_failed_total": failed + 1, "ofelia_jobs_running": 0})
 
 	_, after := scrape(t, addr)
 	if total, count := after["ofelia_jobs_total"], after["ofelia_job_duration_seconds_count"]; total < 5 || total != count {

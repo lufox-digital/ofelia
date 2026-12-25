@@ -338,6 +338,20 @@ Returns the running daemon configuration as JSON, with the job collections
 stripped (use the job endpoints for those). The same stripped payload is the
 `config` section of `GET /api/dashboard`.
 
+Until the first reload of the INI file, the answer shows the settings of the start, with
+the flags and environment variables of the daemon. After a reload, the parts differ:
+
+- `Global` shows the `[global]` section of the file, with the settings from container
+  labels, but without the flags and environment variables. The daemon reads some of the
+  settings of the file only when it starts, so until a restart it can run with other
+  values than `Global` shows: `enable-web`, `enable-metrics`, `enable-pprof`,
+  `pprof-address`, all `web-*` settings, `restore-history`, `restore-history-max-age`
+  and `notification-cooldown`. For example, `GET /metrics` still answers after a reload
+  with `enable-metrics = false`.
+- `Docker` shows the `[docker]` settings that the daemon started with.
+- `WebhookConfigs` shows the webhooks in use, including one whose section is gone from
+  the file.
+
 ## Health
 
 Registered at the server root (not under `/api/`, no authentication):

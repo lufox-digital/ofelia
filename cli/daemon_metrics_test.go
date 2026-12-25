@@ -41,6 +41,7 @@ func bootWithConfig(t *testing.T, cmd *DaemonCommand, ini string) {
 	cmd.ConfigFile = filepath.Join(t.TempDir(), "config.ini")
 	require.NoError(t, os.WriteFile(cmd.ConfigFile, []byte(ini), 0o600))
 	require.NoError(t, cmd.boot())
+	t.Cleanup(cmd.healthChecker.Stop)
 	t.Cleanup(func() {
 		_ = cmd.dockerHandler.Shutdown(context.Background())
 		if cmd.webServer != nil {

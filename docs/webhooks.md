@@ -209,7 +209,9 @@ later reload; a webhook of the same name from a container label is replaced in a
 for `webhook-webhooks` and for the `webhooks` of a job, also when the daemon started
 without a webhook. A job whose `webhooks` changed is not restarted. A section
 that is removed from the file stays defined until the daemon restarts; remove its name
-from `webhook-webhooks` and from the jobs to stop it at once.
+from `webhook-webhooks` and from the jobs to stop it for the runs that start after the
+reload. A run in progress keeps the webhooks that it started with, and sends its result
+to them.
 
 ## Bundled Presets
 
@@ -282,6 +284,11 @@ Known limits: if a failed run is still sending its notifications while another r
 same job succeeds, the next identical failure can be suppressed until the cooldown ends. A
 job that is created or updated through the web API and starts at the moment of a reload can
 use the previous webhooks for that one run.
+
+The cooldown belongs to the name of the webhook, not to its destination. When a reload
+changes the destination under the same name, an error that the previous destination has
+received, or is still being sent, is not sent to the new one until the cooldown ends or a
+run of the job succeeds. A webhook with a new name starts without a cooldown.
 
 ### Global Settings
 
@@ -949,6 +956,9 @@ trigger = always
   `slack-webhook` replaced the global one.
 - The message is sent as JSON with Slack blocks, not as a form field, and a failed
   delivery is retried.
+- The message contains the host name of the Ofelia process, which `slack-webhook` did
+  not send. In a container that is the ID of the container unless a host name is set. No
+  option leaves it out; a preset file of your own without `{{.Host.Hostname}}` does.
 
 ## Troubleshooting
 

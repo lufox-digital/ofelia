@@ -65,7 +65,9 @@ func TestMetricsEndpoint_RegistrationOrder(t *testing.T) {
 	for _, path := range []string{"/live", "/metrics"} {
 		assert.Equal(t, http.StatusOK, requestFrom(srv.HTTPServer().Handler, path, "192.0.2.21:1"), path)
 	}
-	srv.RegisterHealthEndpoints(NewHealthChecker(nil, nil, "test"))
+	hc := NewHealthChecker(nil, nil, "test")
+	t.Cleanup(hc.Stop)
+	srv.RegisterHealthEndpoints(hc)
 	for _, path := range []string{"/live", "/metrics"} {
 		assert.Equal(t, http.StatusOK, requestFrom(srv.HTTPServer().Handler, path, "192.0.2.21:1"), path)
 	}
