@@ -82,6 +82,13 @@ func (w *groupWait) untilGone(d time.Duration) bool {
 	}
 }
 
+// localProcessGroupEnds reports whether the process group of a command that has
+// exited is gone, or goes within localJobLeftoverWait.
+func localProcessGroupEnds(pgid int) bool {
+	w := groupWait{pgid: pgid, leaderDone: true}
+	return w.untilGone(localJobLeftoverWait)
+}
+
 // localProcessGroupAlive reports whether any process of group pgid exists.
 // Only ESRCH proves the group is gone; EPERM means a member exists that this
 // process may not signal.

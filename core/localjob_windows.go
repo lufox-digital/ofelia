@@ -18,6 +18,10 @@ func setLocalProcessGroup(_ *exec.Cmd) {
 	// command in, so termination targets the command's own process only.
 }
 
+// localProcessGroupEnds always reports true: Windows has no process groups, so
+// processes that the command started and that still run are not known.
+func localProcessGroupEnds(_ int) bool { return true }
+
 // terminateLocalProcess kills the command's process and returns its exit
 // error from done. Windows has no SIGTERM, so there is no grace period, and
 // processes the command started are not reached. When the process has not
