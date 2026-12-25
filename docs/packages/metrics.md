@@ -114,7 +114,7 @@ go-cron dispatches a job when it is due or triggered. Not every dispatch becomes
 
 ### Workflow Metrics
 
-Fed by chains of jobs that `depends-on`, `on-success` and `on-failure` link. A job that several jobs name belongs to the chain of one of them. A start by another one begins a new chain, which counts here only if the job has dependent jobs of its own.
+Fed by chains of jobs that `depends-on`, `on-success` and `on-failure` link. A job that several jobs name in `on-success` or `on-failure` belongs to the chain of one of them, and to none of these chains if it has a `depends-on` as well. A start by a job whose chain it does not belong to begins a new chain, which counts here only if the job has dependent jobs of its own.
 
 | Metric | Type | Description |
 |--------|------|-------------|
@@ -145,7 +145,7 @@ Fed by jobs with `max-retries`. A run and its retries count as one run in the jo
 |--------|------|-------------|
 | `ofelia_job_retries_total` | Counter | Retries that ended, without the first attempt of a run |
 | `ofelia_job_retry_success_total` | Counter | Retries that succeeded |
-| `ofelia_job_retry_failed_total` | Counter | Retries that failed |
+| `ofelia_job_retry_failed_total` | Counter | Retries that ended with an error, also when the job skipped the run or the run was canceled |
 | `ofelia_job_retry_delay_seconds` | Histogram | Wait before a retry |
 
 ### HTTP Metrics
