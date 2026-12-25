@@ -7,6 +7,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-26
+
+The container image gets a busybox without four known vulnerabilities, one of
+them high. The binaries do not contain busybox. The other changes are fixes.
+
+**When you upgrade:**
+
+1. **`ofelia doctor` can fail where it passed before.** It now exits with an
+   error if a `[compose-project]` is rejected. That includes every project on a
+   host or in an image without the Compose CLI, such as the default image; the
+   `-compose` image has it. The daemon did not schedule the jobs of such a project
+   at its start either.
+2. **`ofelia validate` can pass where it failed before.** It does not notice any
+   more that two host names, or a name and an address, stand for the same address.
+   If `web-address` and `pprof-address` then share a port, the daemon does not
+   start.
+3. **Adapt filters that look for the text of these errors.** `check it with:` is
+   now `check it in a POSIX shell with:`, and `invalid email address: <address>`
+   is now `invalid email address at position <n>`.
+
+### Security
+
+- The container image, also the `-compose` one, contains busybox 1.38.0-r13 or
+  later. The image of 2.1.0 has 1.38.0-r9, for which Trivy reports four
+  vulnerabilities. CVE-2026-124747 (high): when `wget` resumes an FTP download, a
+  malicious server or an attacker on the network path can cause a heap buffer
+  overflow, which may allow code execution or a crash. CVE-2026-38753 and
+  CVE-2026-38755 (medium): a crafted AWK script or crafted input to the shell can
+  cause a denial of service. CVE-2025-60876 (low): `wget` accepts control
+  characters in the path or query of a URL, which allows header injection. A running
+  container gets the fix only when it is created again from the new image
+  ([#1077](https://github.com/lufox-digital/ofelia/pull/1077))
+
+### Fixed
+
+- A failed `job-local` with `max-retries` is not repeated while a process that it
+  started still runs in its process group. Ofelia first collects the output of the
+  command, for up to ten seconds if such a process holds it open, and then gives
+  the process one second to end. Before, the retry ran beside it. Ofelia does not see a process that left the
+  group, for example through `setsid`, and on Windows it sees none
+  ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- `ofelia doctor` fails when a Compose project is rejected, as `ofelia validate`
+  does, and its number of jobs includes `job-compose` jobs and the jobs of Compose
+  projects ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- A reload of the INI file keeps the previous definition of a webhook from that
+  file when the changed one cannot be built, for example because its preset needs a
+  value that is missing, and logs an error. The jobs lost that notification before.
+  After a restart there is no previous definition to keep. A webhook of the same
+  name from a container label is replaced in any case
+  ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- A run that a reload cancels at its very end no longer starts a job that only
+  the new definition names in `on-success` or `on-failure`
+  ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- `ofelia validate` no longer looks up host names to decide whether
+  `web-address` and `pprof-address` use the same port, because the daemon can run
+  where a name has another address. `localhost` counts as `127.0.0.1`. One
+  link-local IPv6 address with two different zones is no longer reported as a
+  shared port; `validate` still reports an address with a zone as an invalid
+  format, which the daemon tolerates unless `enable-strict-validation` is on
+  ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- The error for a Compose project that does not load says that its check command
+  is for a POSIX shell, and after a timeout Ofelia no longer reads the files
+  again to find the reason ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- The validation error for an invalid address in `email-to` or `email-from` of a
+  job names its position in the list. The error still shows the whole value.
+  `validate` also still reports a list of several valid addresses as invalid. The
+  daemon tolerates that unless `enable-strict-validation` is on, with which it does
+  not load the file ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
+- `ofelia init` accepts the same schedules as the daemon: also those with
+  seconds or a year, `@triggered`, `@manual` and `@none`, `L`, `#n` and `H`. It
+  refuses an `@every` without a valid duration or below one second, and for a
+  `job-local` a command of spaces only, with which the daemon leaves the job out
+  ([#1075](https://github.com/lufox-digital/ofelia/pull/1075))
+
 ## [2.1.0] - 2026-12-24
 
 Failed jobs are repeated as `max-retries` says, `on-failure` and `on-success`

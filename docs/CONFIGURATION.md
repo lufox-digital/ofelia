@@ -1151,10 +1151,12 @@ when:
   exit code;
 - the container or service of the attempt could not be removed;
 - a process that the command of a `job-local` started, such as one in the
-  background, still runs one second after the command failed. Ofelia sees only
-  processes in the process group of the command: not one that has left the group,
-  for example through `setsid`, and on Windows none at all. There a retry can
-  still run beside the rest of the failed attempt;
+  background, still runs. Ofelia first collects the output of the failed command,
+  for up to ten seconds if such a process holds it open, and then gives the
+  process one second to end.
+  Ofelia sees only processes in the process group of the command: not one that
+  has left the group, for example through `setsid`, and on Windows none at all.
+  There a retry can still run beside the rest of the failed attempt;
 - Docker reports no failed end of the container of a `job-compose`, or something
   stopped the container, such as `docker stop` or the cleanup of Ofelia after a
   broken connection. This includes a failure before the container starts, such as an invalid Compose file or a
