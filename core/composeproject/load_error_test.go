@@ -136,3 +136,19 @@ func TestLoad_ErrorNamesTheCheckCommand(t *testing.T) {
 	_, err := ComposeGoLoader{}.Load(context.Background(), Spec{Name: "shop", Files: []string{"/does/not/exist"}})
 	assert.ErrorContains(t, err, "docker compose -f '/does/not/exist' config --quiet")
 }
+
+// The command is quoted for a POSIX shell, and the error says so.
+func TestLoad_ErrorNamesTheShell(t *testing.T) {
+	t.Parallel()
+	_, err := ComposeGoLoader{}.Load(context.Background(), Spec{Name: "shop", Files: []string{"/does/not/exist"}})
+	assert.ErrorContains(t, err, "check it in a POSIX shell with: docker compose")
+}
+
+// After the deadline, no file is looked at: that could block again.
+func TestLoadError_DeadlineBeforeFiles(t *testing.T) {
+	t.Parallel()
+	spec := Spec{Name: "shop", Files: []string{filepath.Join(t.TempDir(), "missing")}}
+	err := loadError(spec, fmt.Errorf("load: %w", context.DeadlineExceeded))
+	require.ErrorIs(t, err, ErrInvalidSpec)
+	assert.ErrorContains(t, err, "loading took too long")
+}

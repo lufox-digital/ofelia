@@ -24,13 +24,17 @@ func loadError(spec Spec, err error) error {
 	if errors.Is(err, ErrUnsupportedTrigger) || errors.Is(err, ErrInvalidSpec) {
 		return err
 	}
-	return fmt.Errorf("%w %q: %s; check it with: %s", ErrInvalidSpec, spec.Name, loadReason(spec, err), checkCommand(spec))
+	return fmt.Errorf("%w %q: %s; check it in a POSIX shell with: %s", ErrInvalidSpec, spec.Name, loadReason(spec, err), checkCommand(spec))
 }
 
 // loadReason describes the kinds of error it knows and names what the
 // registration names, or a variable. For every other error it says no more
 // than that the files are not valid.
 func loadReason(spec Spec, err error) string {
+	// First: after the deadline, no more files are read.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "loading took too long"
+	}
 	if reason := unreadableFile(append(append([]string{}, spec.Files...), spec.EnvFiles...)); reason != "" {
 		return reason
 	}
@@ -39,9 +43,6 @@ func loadReason(spec Spec, err error) string {
 	}
 	if _, ok := errors.AsType[*template.InvalidTemplateError](err); ok {
 		return "a value has an invalid template"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "loading took too long"
 	}
 	return "the Compose files or the env files are not valid"
 }
@@ -80,7 +81,7 @@ func withoutPath(err error) error {
 }
 
 // checkCommand returns the docker compose command that loads the project of
-// spec and prints only its errors.
+// spec and prints only its errors, quoted for a POSIX shell.
 func checkCommand(spec Spec) string {
 	var b strings.Builder
 	b.WriteString("docker compose")

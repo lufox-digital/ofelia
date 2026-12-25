@@ -10,3 +10,6 @@
 - `ofelia validate` no longer looks up host names to decide whether
   `web-address` and `pprof-address` use the same port, and accepts one link-local
   IPv6 address with two different zones.
+- The error for a Compose project that does not load says that its check command
+  is for a POSIX shell, and after a timeout Ofelia no longer reads the files
+  again to find the reason.
