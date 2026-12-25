@@ -102,6 +102,11 @@ func bootConfig(t *testing.T, body string, containers ...domain.Container) (*Con
 	cfg, err := BuildFromFile(path, test.NewTestLogger())
 	require.NoError(t, err)
 	cfg.levelVar = &slog.LevelVar{}
+	t.Cleanup(func() {
+		if cfg.stopDedupCleanup != nil {
+			cfg.stopDedupCleanup()
+		}
+	})
 	require.NoError(t, cfg.InitializeApp())
 	return cfg, func(next string) {
 		t.Helper()

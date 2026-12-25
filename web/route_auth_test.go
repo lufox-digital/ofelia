@@ -54,6 +54,7 @@ func newAuthTestServer(t *testing.T) (*Server, *HealthChecker) {
 	srv.SetJobBuilder(stubJobBuilder(nil))
 
 	hc := NewHealthChecker(nil, nil, "test")
+	t.Cleanup(hc.Stop)
 	srv.RegisterHealthEndpoints(hc)
 
 	t.Cleanup(func() {
