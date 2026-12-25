@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gobs/args"
+
+	"github.com/netresearch/ofelia/core/domain"
 )
 
 // localJobEnvResolveTimeout bounds the env-resolution step that runs
@@ -87,7 +89,7 @@ func (j *LocalJob) Run(ctx *Context) error {
 	runCtx := ctx.RunContext()
 	select {
 	case err := <-done:
-		return localExitError(ctx, err)
+		return j.withoutRetryOverLeftovers(cmd, localExitError(ctx, err))
 	case <-runCtx.Done():
 	}
 
@@ -106,6 +108,21 @@ func (j *LocalJob) Run(ctx *Context) error {
 		ctx.Log("local process exited after cancellation: " + exitErr.Error())
 	}
 	return ErrMaxTimeRunning
+}
+
+// localJobLeftoverWait is how long a failed attempt waits for the rest of its
+// process group to end before a retry is ruled out. It covers a process that is
+// about to end, such as one that copies the output of the command.
+const localJobLeftoverWait = time.Second
+
+// withoutRetryOverLeftovers marks err, the error of a command that has exited,
+// as not repeatable while other processes of its process group still run: a
+// retry would run beside them. A job without retries does not wait for them.
+func (j *LocalJob) withoutRetryOverLeftovers(cmd *exec.Cmd, err error) error {
+	if err == nil || j.MaxRetries <= 0 || localProcessGroupEnds(cmd.Process.Pid) {
+		return err
+	}
+	return domain.Unrepeatable(err)
 }
 
 // localExitError classifies the process exit. exec.ErrWaitDelay means the

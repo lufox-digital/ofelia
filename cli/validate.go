@@ -252,34 +252,61 @@ func (c *Config) startErrors() []startError {
 
 // sharePort reports whether a and b, which canListenOn accepts, cannot both be
 // bound: they have the same port, and the same address or one that stands for
-// all addresses. Only Linux is known to refuse the second case.
+// all addresses. Only Linux is known to refuse the second case. No host name is
+// looked up, because the daemon can run where it has another address: two
+// different names, or a name and an address, count as different.
 func sharePort(a, b string) bool {
-	addrA, errA := resolveListenAddr(a)
-	addrB, errB := resolveListenAddr(b)
+	hostA, portA, errA := splitListenAddr(a)
+	hostB, portB, errB := splitListenAddr(b)
 	// Port 0 takes any free port.
-	if errA != nil || errB != nil || addrA.Port != addrB.Port || addrA.Port == 0 {
+	if errA != nil || errB != nil || portA != portB || portA == 0 {
 		return false
 	}
+	ipA, ipB := listenIP(hostA), listenIP(hostB)
 	// net.Listen binds 0.0.0.0 for IPv6 as well.
-	all := func(ip net.IP) bool { return len(ip) == 0 || ip.IsUnspecified() }
-	return addrA.IP.Equal(addrB.IP) && !all(addrA.IP) ||
-		all(addrA.IP) && all(addrB.IP) ||
-		runtime.GOOS == "linux" && (all(addrA.IP) || all(addrB.IP))
+	allA, allB := hostA == "" || ipA.IsUnspecified(), hostB == "" || ipB.IsUnspecified()
+	switch {
+	case allA && allB:
+		return true
+	case allA || allB:
+		return runtime.GOOS == "linux"
+	case ipA.IsValid() && ipB.IsValid():
+		return ipA == ipB
+	default:
+		return hostA == hostB
+	}
 }
 
-// resolveListenAddr returns the address that net.Listen binds for addr. Of the
-// addresses of a host name that is the first IPv4 one, while ResolveTCPAddr
-// prefers IPv6 for a name in brackets, so these are dropped.
-func resolveListenAddr(addr string) (*net.TCPAddr, error) {
-	host, port, err := net.SplitHostPort(addr)
+// splitListenAddr returns the host and the port number of addr.
+func splitListenAddr(addr string) (host string, port int, err error) {
+	host, service, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("split listen address: %w", err)
+		return "", 0, fmt.Errorf("split listen address: %w", err)
 	}
-	resolved, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(host, port))
+	port, err = net.DefaultResolver.LookupPort(context.Background(), "tcp", service)
 	if err != nil {
-		return nil, fmt.Errorf("resolve listen address: %w", err)
+		return "", 0, fmt.Errorf("port of listen address: %w", err)
 	}
-	return resolved, nil
+	return host, port, nil
+}
+
+// listenIP returns the address that host stands for without a lookup, or the
+// zero Addr for a host name. For localhost that is 127.0.0.1, because net.Listen
+// takes the first IPv4 address of a name. The zone stays only where it tells two
+// addresses apart: for link-local ones.
+func listenIP(host string) netip.Addr {
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}
+	}
+	ip = ip.Unmap()
+	if !ip.IsLinkLocalUnicast() {
+		ip = ip.WithZone("")
+	}
+	return ip
 }
 
 // canListenOn reports whether addr has the form net.Listen accepts, which

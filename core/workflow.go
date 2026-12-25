@@ -346,15 +346,18 @@ func (s *Scheduler) warnJoins() {
 }
 
 // startNamedJobs starts the jobs that w names in on-success or on-failure, unless
-// go-cron does it, because they belong to the chain of this run.
+// go-cron does it, because they belong to the chain of this run. A canceled run
+// starts none: a removal or replacement of its job cancels it before the links of
+// a new job with the same name are in s.starts, so the check holds linkMu.
 func (w *jobWrapper) startNamedJobs(ctx context.Context, result cron.JobResult) {
 	s, name := w.s, w.j.GetName()
 	s.linkMu.Lock()
 	links := slices.DeleteFunc(slices.Clone(s.starts), func(e dependencyEdge) bool {
 		return e.parent != name || !e.condition.Matches(result)
 	})
+	canceled := ctx.Err() != nil
 	s.linkMu.Unlock()
-	if len(links) == 0 {
+	if canceled || len(links) == 0 {
 		return
 	}
 	chain := s.cron.WorkflowStatus(cron.WorkflowExecutionID(ctx))

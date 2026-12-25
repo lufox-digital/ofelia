@@ -237,13 +237,25 @@ func (c *DoctorCommand) checkConfiguration(report *DoctorReport) {
 
 	// Count jobs
 	jobCount := len(conf.RunJobs) + len(conf.LocalJobs) +
-		len(conf.ExecJobs) + len(conf.ServiceJobs)
+		len(conf.ExecJobs) + len(conf.ServiceJobs) + len(conf.ComposeJobs)
 	report.Checks = append(report.Checks, CheckResult{
 		Category: categoryConfiguration,
 		Name:     "Jobs Defined",
 		Status:   statusPass,
 		Message:  fmt.Sprintf("%d job(s) configured", jobCount),
 	})
+
+	if rejected := conf.rejectedComposeProjects(); len(rejected) > 0 {
+		report.Healthy = false
+		report.Checks = append(report.Checks, CheckResult{
+			Category: categoryConfiguration,
+			Name:     "Compose Projects",
+			Status:   statusFail,
+			Message: fmt.Sprintf("%v (the daemon schedules none of their jobs): %s",
+				ErrComposeProjectRejected, strings.Join(rejected, ", ")),
+			Hints: []string{"The log lines with 'compose project' and 'rejected' give the reasons"},
+		})
+	}
 
 	reportRemovedOptions(report, conf.removedOptions)
 	if len(environment)+len(conf.removedOptions) == 0 {

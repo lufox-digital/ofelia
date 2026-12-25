@@ -1150,6 +1150,11 @@ when:
 - the connection to Docker broke while the command ran, or Docker reported no
   exit code;
 - the container or service of the attempt could not be removed;
+- a process that the command of a `job-local` started, such as one in the
+  background, still runs one second after the command failed. Ofelia sees only
+  processes in the process group of the command: not one that has left the group,
+  for example through `setsid`, and on Windows none at all. There a retry can
+  still run beside the rest of the failed attempt;
 - Docker reports no failed end of the container of a `job-compose`, or something
   stopped the container, such as `docker stop` or the cleanup of Ofelia after a
   broken connection. This includes a failure before the container starts, such as an invalid Compose file or a
@@ -1610,7 +1615,7 @@ says what the daemon does with the errors in it:
 | Line starts with | What the daemon does |
 | --- | --- |
 | `invalid log level configuration` | It does not start. With a glob pattern as `--config` it starts with the default level, and the error is listed as tolerated |
-| `the daemon does not start, …` | It does not start: the web UI is enabled with `web-auth-enabled` but has no `web-username` or `web-password-hash`, an enabled web UI or pprof server has an address that cannot be bound, or both use the same port |
+| `the daemon does not start, …` | It does not start: the web UI is enabled with `web-auth-enabled` but has no `web-username` or `web-password-hash`, an enabled web UI or pprof server has an address that cannot be bound, or both use the same port. Host names other than `localhost` are not looked up, so two names for one address are not reported |
 | `compose projects rejected` | It schedules none of the jobs of these projects |
 | `jobs that cannot run` | It leaves these jobs out and runs the others |
 | `jobs of which every run fails` | It schedules the jobs, but refuses each run, or Docker does: a `job-compose` command with a shell operator such as `\|`, an image name that Docker does not accept, or a malformed `volume` of a `job-service-run` |
