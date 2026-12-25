@@ -256,7 +256,9 @@ func (s *Sanitizer) ValidateJobName(name string) error {
 	return nil
 }
 
-// ValidateEmailList validates a comma-separated list of email addresses
+// ValidateEmailList validates a comma-separated list of email addresses. The
+// error gives the position of the first invalid one, counted from 1, and not the
+// address: the setting can be a secret one.
 func (s *Sanitizer) ValidateEmailList(emails string) error {
 	if emails == "" {
 		return nil
@@ -265,10 +267,10 @@ func (s *Sanitizer) ValidateEmailList(emails string) error {
 	emailList := strings.Split(emails, ",")
 	emailRegex := regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
 
-	for _, email := range emailList {
+	for i, email := range emailList {
 		email = strings.TrimSpace(email)
 		if !emailRegex.MatchString(email) {
-			return fmt.Errorf("invalid email address: %s", email)
+			return fmt.Errorf("invalid email address at position %d", i+1)
 		}
 	}
 

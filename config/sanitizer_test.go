@@ -726,6 +726,15 @@ func TestValidateEmailList(t *testing.T) {
 	}
 }
 
+// The error names the position of the invalid address and does not quote it.
+func TestValidateEmailList_ErrorDoesNotQuoteTheAddress(t *testing.T) {
+	t.Parallel()
+	err := NewSanitizer().ValidateEmailList("user@example.com, s3cret")
+	if err == nil || err.Error() != "invalid email address at position 2" {
+		t.Errorf("ValidateEmailList() error = %v, want the position and no address", err)
+	}
+}
+
 // Test private helper functions through public methods
 
 func TestValidateCronFieldThroughExpression(t *testing.T) {

@@ -13,3 +13,5 @@
 - The error for a Compose project that does not load says that its check command
   is for a POSIX shell, and after a timeout Ofelia no longer reads the files
   again to find the reason.
+- The validation error for `email-to` and `email-from` names the position of the
+  invalid address in the list.
