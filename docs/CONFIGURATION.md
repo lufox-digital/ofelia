@@ -1615,7 +1615,7 @@ says what the daemon does with the errors in it:
 | Line starts with | What the daemon does |
 | --- | --- |
 | `invalid log level configuration` | It does not start. With a glob pattern as `--config` it starts with the default level, and the error is listed as tolerated |
-| `the daemon does not start, …` | It does not start: the web UI is enabled with `web-auth-enabled` but has no `web-username` or `web-password-hash`, an enabled web UI or pprof server has an address that cannot be bound, or both use the same port |
+| `the daemon does not start, …` | It does not start: the web UI is enabled with `web-auth-enabled` but has no `web-username` or `web-password-hash`, an enabled web UI or pprof server has an address that cannot be bound, or both use the same port. Host names other than `localhost` are not looked up, so two names for one address are not reported |
 | `compose projects rejected` | It schedules none of the jobs of these projects |
 | `jobs that cannot run` | It leaves these jobs out and runs the others |
 | `jobs of which every run fails` | It schedules the jobs, but refuses each run, or Docker does: a `job-compose` command with a shell operator such as `\|`, an image name that Docker does not accept, or a malformed `volume` of a `job-service-run` |

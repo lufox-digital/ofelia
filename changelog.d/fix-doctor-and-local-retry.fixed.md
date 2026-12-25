@@ -7,3 +7,6 @@
   be built, and logs an error. The jobs lost that notification before.
 - A run that a reload cancels at its very end no longer starts a job that only
   the new definition names in `on-success` or `on-failure`.
+- `ofelia validate` no longer looks up host names to decide whether
+  `web-address` and `pprof-address` use the same port, and accepts one link-local
+  IPv6 address with two different zones.
