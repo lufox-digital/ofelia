@@ -5,3 +5,5 @@
   does, and counts the jobs of Compose projects.
 - A reload keeps the previous definition of a webhook when the changed one cannot
   be built, and logs an error. The jobs lost that notification before.
+- A run that a reload cancels at its very end no longer starts a job that only
+  the new definition names in `on-success` or `on-failure`.
