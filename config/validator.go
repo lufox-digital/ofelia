@@ -466,9 +466,12 @@ func (cv *Validator2) validateCronField(v *Validator, path string, str string) {
 	}
 }
 
-// validateEmailField validates email fields
+// validateEmailField validates email fields. Only email-to can hold a list,
+// separated by commas, as the mailer sends to each address.
 func (cv *Validator2) validateEmailField(v *Validator, path string, str string) {
-	v.ValidateEmail(path, str)
+	if cv.sanitizer == nil || fieldKey(path) != "email-to" {
+		v.ValidateEmail(path, str)
+	}
 	if cv.sanitizer != nil {
 		if err := cv.sanitizer.ValidateEmailList(str); err != nil {
 			v.AddError(path, str, fmt.Sprintf("email validation failed: %v", err))
