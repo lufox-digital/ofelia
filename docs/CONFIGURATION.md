@@ -1151,8 +1151,9 @@ when:
   exit code;
 - the container or service of the attempt could not be removed;
 - a process that the command of a `job-local` started, such as one in the
-  background, still runs one second after the command failed. If the process
-  holds the output of the command open, Ofelia waits up to ten seconds more.
+  background, still runs. Ofelia first collects the output of the failed command,
+  for up to ten seconds if such a process holds it open, and then gives the
+  process one second to end.
   Ofelia sees only processes in the process group of the command: not one that
   has left the group, for example through `setsid`, and on Windows none at all.
   There a retry can still run beside the rest of the failed attempt;

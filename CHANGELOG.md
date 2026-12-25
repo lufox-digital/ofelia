@@ -42,10 +42,10 @@ them high. The binaries do not contain busybox. The other changes are fixes.
 
 ### Fixed
 
-- A failed `job-local` with `max-retries` is not repeated if a process that it
-  started still runs in its process group one second after the failure. If that
-  process holds the output of the job open, Ofelia waits up to ten seconds more.
-  Before, the retry ran beside it. Ofelia does not see a process that left the
+- A failed `job-local` with `max-retries` is not repeated while a process that it
+  started still runs in its process group. Ofelia first collects the output of the
+  command, for up to ten seconds if such a process holds it open, and then gives
+  the process one second to end. Before, the retry ran beside it. Ofelia does not see a process that left the
   group, for example through `setsid`, and on Windows it sees none
   ([#1078](https://github.com/lufox-digital/ofelia/pull/1078))
 - `ofelia doctor` fails when a Compose project is rejected, as `ofelia validate`
