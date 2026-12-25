@@ -92,6 +92,15 @@ func (wc *WebhookConfigs) InitManager() error {
 	return nil
 }
 
+// checkWebhook returns why manager cannot build a middleware from config, or nil.
+func checkWebhook(manager *middlewares.WebhookManager, config *middlewares.WebhookConfig) error {
+	if err := manager.Register(config); err != nil {
+		return fmt.Errorf("register webhook: %w", err)
+	}
+	_, err := manager.GetMiddlewares([]string{config.Name})
+	return err //nolint:wrapcheck // the message is complete
+}
+
 // parseWebhookSections parses [webhook "name"] sections from INI config
 func parseWebhookSections(cfg *ini.File, c *Config) error {
 	if c.WebhookConfigs == nil {

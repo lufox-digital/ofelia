@@ -202,7 +202,10 @@ When both INI and Docker labels define a webhook with the same name, the **INI c
 
 When Docker container events are enabled (`--docker-events`), webhook configurations from labels are automatically synced when containers start, stop, or change. If webhook labels are added or modified, the webhook manager is re-initialized and all job middlewares are rebuilt.
 
-A reload of the INI file does the same for new and changed `[webhook "name"]` sections,
+A reload of the INI file does the same for new and changed `[webhook "name"]` sections
+(if a changed one cannot be built, for example because its preset needs a value that is
+missing, Ofelia logs an error and keeps the previous definition from the file until a
+later reload; a webhook of the same name from a container label is replaced in any case),
 for `webhook-webhooks` and for the `webhooks` of a job, also when the daemon started
 without a webhook. A job whose `webhooks` changed is not restarted. A section
 that is removed from the file stays defined until the daemon restarts; remove its name

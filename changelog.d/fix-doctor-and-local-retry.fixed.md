@@ -3,3 +3,5 @@
   cannot see such processes.
 - `ofelia doctor` fails when a Compose project is rejected, as `ofelia validate`
   does, and counts the jobs of Compose projects.
+- A reload keeps the previous definition of a webhook when the changed one cannot
+  be built, and logs an error. The jobs lost that notification before.

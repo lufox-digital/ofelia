@@ -806,7 +806,9 @@ func (c *Config) refreshWebhookManager() {
 // from the reloaded INI's parsed config into the live config, also over a
 // label-defined webhook of the same name, as at boot. Returns true when it
 // copied one, so the caller re-initializes the webhook manager and rebuilds
-// the middlewares. A section that is gone from the file stays registered until
+// the middlewares. A changed section that cannot be built does not replace the
+// previous one of the file: the jobs would lose that notification. It does replace
+// a label-defined webhook, as the INI file has precedence. A section that is gone from the file stays registered until
 // a restart: a rename is a separate add. See #640.
 func (c *Config) mergeReloadedWebhookSections(parsed *Config) bool {
 	if parsed == nil || parsed.WebhookConfigs == nil {
@@ -818,11 +820,24 @@ func (c *Config) mergeReloadedWebhookSections(parsed *Config) bool {
 	if c.WebhookConfigs.iniWebhookNames == nil {
 		c.WebhookConfigs.iniWebhookNames = make(map[string]struct{})
 	}
+	// A manager of its own, because a build checks the URL of a remote preset
+	// against the global settings of the last manager created.
+	probe := sync.OnceValue(func() *middlewares.WebhookManager {
+		return middlewares.NewWebhookManager(c.WebhookConfigs.Global)
+	})
 	merged := false
 	for name, wh := range parsed.WebhookConfigs.Webhooks {
 		_, isINI := c.WebhookConfigs.iniWebhookNames[name]
-		if existing, ok := c.WebhookConfigs.Webhooks[name]; ok && isINI && !webhookConfigChanged(existing, wh) {
+		existing, exists := c.WebhookConfigs.Webhooks[name]
+		if exists && isINI && !webhookConfigChanged(existing, wh) {
 			continue
+		}
+		if isINI && exists {
+			if err := checkWebhook(probe(), wh); err != nil {
+				c.logger.Error("changed webhook cannot be built, the previous definition stays in use until a later reload",
+					"webhook", name, "error", err)
+				continue
+			}
 		}
 		c.WebhookConfigs.Webhooks[name] = wh
 		c.WebhookConfigs.iniWebhookNames[name] = struct{}{}
