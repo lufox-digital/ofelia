@@ -23,6 +23,8 @@ func TestValidateEmailField_List(t *testing.T) {
 		"list of a job":           {`job-local "report".email-to`, "ops@example.com,alerts@example.com", true, ""},
 		"invalid address in list": {"email-to", "ops@example.com,alerts", false, "position 2"},
 		"empty entry in list":     {"email-to", "ops@example.com,", false, "position 2"},
+		"two dots in a list":      {"email-to", "ops@example.com,al..erts@example.com", false, "position 2"},
+		"two dots, one address":   {"email-to", "o..ps@example.com", false, "position 1"},
 		"list of senders":         {"email-from", "ops@example.com,alerts@example.com", false, "must be a valid email address"},
 	} {
 		t.Run(name, func(t *testing.T) {
