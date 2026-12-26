@@ -215,13 +215,14 @@ func (cv *Validator2) Validate() error {
 
 // validateStruct recursively validates struct fields based on tags
 func (cv *Validator2) validateStruct(v *Validator, obj any, path string) {
-	cv.validateStructIn(v, obj, path, false)
+	cv.validateStructIn(v, obj, path, false, false)
 }
 
 // validateStructIn is validateStruct with the job flag, which travels down
 // through nested and squashed structs so an embedded job field is still
-// recognized as being inside a job.
-func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob bool) {
+// recognized as being inside a job. squashed says that obj is embedded in its
+// parent with ",squash", and travels down the same way.
+func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob, squashed bool) {
 	val, ok := derefToStruct(obj)
 	if !ok {
 		return
@@ -241,20 +242,15 @@ func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob
 
 		// Handle nested structs
 		if field.Kind() == reflect.Struct {
-			squashed := mapstructureTag == ",squash"
-			if !squashed {
-				cv.validateStructIn(v, field.Interface(), fieldPath, inJob)
-				continue
-			}
 			// A squashed struct contributes its fields at the parent's level,
-			// so it is walked with the parent's path. Only inside a job:
-			// every job type embeds core.<Kind>Job and, through it, BareJob,
-			// which is where schedule and command live — skipping squashed
-			// structs is why a job's schedule was never checked. Outside a job
-			// the old behavior stands, so the global section is untouched by
-			// this change.
-			if inJob {
-				cv.validateStructIn(v, field.Interface(), path, inJob)
+			// so it is walked with the parent's path. Every job type embeds
+			// core.<Kind>Job and, through it, BareJob, which is where schedule
+			// and command live; the global section embeds the mail, save and
+			// webhook settings that its jobs fall back to.
+			if mapstructureTag == ",squash" {
+				cv.validateStructIn(v, field.Interface(), path, inJob, true)
+			} else {
+				cv.validateStructIn(v, field.Interface(), fieldPath, inJob, squashed)
 			}
 			continue
 		}
@@ -269,7 +265,7 @@ func (cv *Validator2) validateStructIn(v *Validator, obj any, path string, inJob
 
 		// Validate based on field type and value
 		cv.validateField(v, field, fieldCtx{
-			parent: val, path: fieldPath, defaultTag: defaultTag, inJob: inJob,
+			parent: val, path: fieldPath, defaultTag: defaultTag, inJob: inJob, squashed: squashed,
 			secret: fieldType.Tag.Get("json") == "-",
 		})
 	}
@@ -335,6 +331,10 @@ type fieldCtx struct {
 	// would demand nearly every key a job can carry. What a job genuinely
 	// needs is stated in jobRequirements and checked separately.
 	inJob bool
+	// squashed suppresses the same rule for a setting of a squashed struct.
+	// Those are the settings of notifications and saved output, which a file
+	// can leave out, in the global section as in a job.
+	squashed bool
 	// secret marks a setting whose value must not be shown. The tag json:"-"
 	// says so, which keeps it out of the web API and of validate's output.
 	secret bool
@@ -376,7 +376,7 @@ func (cv *Validator2) validateStringField(v *Validator, field reflect.Value, ctx
 	}
 
 	// Check for required fields
-	if ctx.defaultTag == "" && str == "" && !ctx.inJob &&
+	if ctx.defaultTag == "" && str == "" && !ctx.inJob && !ctx.squashed &&
 		!cv.isOptionalField(ctx.path) && cv.gateIsOpen(ctx.parent, ctx.path) {
 		v.ValidateRequired(ctx.path, str)
 	}
@@ -429,14 +429,8 @@ func (cv *Validator2) validateSpecificStringField(v *Validator, path string, str
 		cv.validateImageField(v, path, str)
 	case "save-folder", "working_dir":
 		cv.validatePathField(v, path, str)
-	// NOTE: save-mode/save-folder-mode (like save-folder and the other keys in
-	// this switch) only reach here when reflected from a non-squashed config.
-	// validateStruct skips ",squash"-embedded structs, so for the production
-	// Config — where SaveConfig is squash-embedded — these are not validated at
-	// load time. The authoritative guard is the runtime resolver
-	// (SaveConfig.GetSaveFileMode/GetSaveFolderMode), which fails the save with a
-	// clear error. This wiring is defense-in-depth, kept consistent with the
-	// sibling cases.
+	// The runtime resolver (SaveConfig.GetSaveFileMode/GetSaveFolderMode)
+	// fails the save for an invalid mode too.
 	case "save-mode", "save-folder-mode":
 		cv.validateFileModeField(v, path, str)
 	}
@@ -469,6 +463,9 @@ func (cv *Validator2) validateCronField(v *Validator, path string, str string) {
 // validateEmailField validates email fields. Only email-to can hold a list,
 // separated by commas, as the mailer sends to each address.
 func (cv *Validator2) validateEmailField(v *Validator, path string, str string) {
+	if fieldKey(path) == "email-from" && cv.isValidSenderTemplate(path, str) {
+		return
+	}
 	if cv.sanitizer == nil || fieldKey(path) != "email-to" {
 		v.ValidateEmail(path, str)
 	}
@@ -477,6 +474,20 @@ func (cv *Validator2) validateEmailField(v *Validator, path string, str string) 
 			v.AddError(path, str, fmt.Sprintf("email validation failed: %v", err))
 		}
 	}
+}
+
+// isValidSenderTemplate reports whether str is a sender with one %s, for example
+// "ofelia@%s", that is a valid address after the mailer has put the host name
+// there (middlewares.Mail.from).
+func (cv *Validator2) isValidSenderTemplate(path, str string) bool {
+	if strings.Count(str, "%") != 1 || !strings.Contains(str, "%s") {
+		return false
+	}
+	expanded := strings.Replace(str, "%s", "host.example.com", 1)
+	probe := NewValidator()
+	probe.ValidateEmail(path, expanded)
+	return !probe.HasErrors() &&
+		(cv.sanitizer == nil || cv.sanitizer.ValidateEmailList(expanded) == nil)
 }
 
 // validateAddressField validates address fields
@@ -744,7 +755,7 @@ func (cv *Validator2) validateJobMap(v *Validator, m reflect.Value, section stri
 		// Field-level checks (formats, ranges) for everything the job carries.
 		// The path carries the section and the job name so an error names the
 		// job the user wrote rather than a bare key.
-		cv.validateStructIn(v, entry.Interface(), fmt.Sprintf("%s %q", section, key.String()), true)
+		cv.validateStructIn(v, entry.Interface(), fmt.Sprintf("%s %q", section, key.String()), true, false)
 
 		if !known {
 			continue
