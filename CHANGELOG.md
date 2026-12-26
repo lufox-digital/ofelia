@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-26
+
+Two fixes in the check of the mail addresses of a job. The daemon sends mail as
+2.1.1 does.
+
+**When you upgrade:** if `enable-strict-validation` is on, run
+`ofelia validate` with the new version first. The daemon does not load a file in
+which a job has an address in `email-to` or `email-from` with two dots in a row, or with
+a dot at the start or the end of the part before the `@`. 2.1.1 loaded a file with
+one such address, and the mail of that job failed.
+
+### Fixed
+
+- `ofelia validate` accepts several addresses in the `email-to` of a job, separated
+  by commas. With `enable-strict-validation`, 2.1.1 does not load a file with such a
+  list; without it, the mail goes to each address in both versions. `email-from`
+  takes one address ([#1082](https://github.com/lufox-digital/ofelia/pull/1082))
+- `ofelia validate` reports an address in the `email-to` or `email-from` of a job that
+  has a dot where the mailer does not accept it: two dots in a row, or a dot at the start or
+  the end of the part before the `@`. With such an address in `email-to`, the mail
+  goes to none of the addresses in the list. The daemon tolerates it unless
+  `enable-strict-validation` is on. The mail addresses in `[global]` are not checked
+  ([#1084](https://github.com/lufox-digital/ofelia/pull/1084),
+  [#1085](https://github.com/lufox-digital/ofelia/issues/1085))
+
 ## [2.1.1] - 2026-12-26
 
 The container image gets a busybox without four known vulnerabilities, one of
