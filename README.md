@@ -301,8 +301,8 @@ See [Architecture overview](docs/architecture.md) for details about the schedule
 - `smtp-user` - user name used to connect to the SMTP server.
 - `smtp-password` - password used to connect to the SMTP server.
 - `smtp-tls-skip-verify` - when `true` ignores certificate signed by unknown authority error.
-- `email-to` - mail address of the receiver of the mail. Mail notifications are active only when `email-to` is set, globally or on the job; the other mail options alone send nothing.
-- `email-from` - mail address of the sender of the mail.
+- `email-to` - mail address of the receiver of the mail, or several addresses separated by commas. An address can have a name without a comma, for example `Ops Team <ops@example.com>`. Mail notifications are active only when `email-to` is set, globally or on the job; the other mail options alone send nothing.
+- `email-from` - mail address of the sender of the mail, also with a name. One `%s` in it stands for the host name, for example `Ofelia <ofelia@%s>`.
 - `email-subject` - custom subject template for emails. Uses Go template syntax with access to `.Job` and `.Execution`. Example: `[ALERT] Job {{.Job.GetName}} {{status .Execution}}`. If not set, uses default format.
 - `mail-only-on-error` - only send a mail if the execution was not successful.
 - `mail-output-in-body` - put the job output into the mail body instead of attaching it. `0` or unset keeps the `stdout.log`/`stderr.log` attachments (default); a positive number `N` puts the last `N` lines of stdout and of stderr into the body; `-1` puts the whole captured output into the body. When the value is not `0`, the two log attachments are not sent, so output beyond the last `N` lines is not in the mail. A job can set `0` to keep attachments while `[global]` sets a value.

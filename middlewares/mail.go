@@ -233,9 +233,21 @@ func (m *Mail) Run(ctx *core.Context) error {
 }
 
 func (m *Mail) sendMail(ctx *core.Context) error {
+	from, err := headerAddress(m.from())
+	if err != nil {
+		return fmt.Errorf("email-from: %w", err)
+	}
+	to, leftOut := headerAddresses(m.EmailTo)
+	if len(to) == 0 {
+		return fmt.Errorf("email-to: %w", errors.Join(leftOut...))
+	}
+	for _, err := range leftOut {
+		ctx.Logger.Error(fmt.Sprintf("Mail error: email-to: a receiver gets no mail: %v", err))
+	}
+
 	msg := mail.NewMessage()
-	msg.SetHeader("From", m.from())
-	msg.SetHeader("To", strings.Split(m.EmailTo, ",")...)
+	msg.SetHeader("From", from)
+	msg.SetHeader("To", to...)
 	msg.SetHeader("Subject", m.subject(ctx))
 	msg.SetBody("text/html", m.body(ctx))
 
