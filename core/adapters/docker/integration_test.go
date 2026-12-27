@@ -263,17 +263,16 @@ func TestContainerLifecycle(t *testing.T) {
 	})
 
 	t.Run("Wait", func(t *testing.T) {
-		respCh, errCh := client.Containers().Wait(ctx, containerID)
+		waitCtx, cancel := context.WithTimeout(ctx, containerTimeout)
+		defer cancel()
+		respCh, errCh := client.Containers().Wait(waitCtx, containerID)
 
-		select {
-		case resp := <-respCh:
-			if resp.StatusCode != 0 {
-				t.Errorf("Expected exit code 0, got %d", resp.StatusCode)
-			}
-		case err := <-errCh:
+		// Wait closes both channels at its end: read one after the other.
+		if err := <-errCh; err != nil {
 			t.Fatalf("Wait failed: %v", err)
-		case <-time.After(containerTimeout):
-			t.Fatal("Wait timed out")
+		}
+		if resp, ok := <-respCh; !ok || resp.StatusCode != 0 {
+			t.Errorf("Expected exit code 0, got %d (status received: %v)", resp.StatusCode, ok)
 		}
 	})
 
@@ -892,13 +891,11 @@ func TestCopyLogs(t *testing.T) {
 	}
 
 	// Wait for container to finish
-	respCh, errCh := client.Containers().Wait(ctx, containerID)
-	select {
-	case <-respCh:
-	case err := <-errCh:
+	waitCtx, cancelWait := context.WithTimeout(ctx, containerTimeout)
+	defer cancelWait()
+	_, errCh := client.Containers().Wait(waitCtx, containerID)
+	if err := <-errCh; err != nil {
 		t.Fatalf("Wait failed: %v", err)
-	case <-time.After(containerTimeout):
-		t.Fatal("Wait timed out")
 	}
 
 	// Copy logs

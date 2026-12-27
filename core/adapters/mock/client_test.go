@@ -360,18 +360,13 @@ func TestContainerServiceWait(t *testing.T) {
 
 	respCh, errCh := containers.Wait(ctx, "container-id")
 
-	select {
-	case resp := <-respCh:
-		if resp.StatusCode != 0 {
-			t.Errorf("Wait().StatusCode = %v, want 0", resp.StatusCode)
-		}
-	case err := <-errCh:
-		// nil error from closed channel is okay
-		if err != nil {
-			t.Fatalf("Wait() returned unexpected error: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Wait() timed out")
+	// Both channels are closed, so a select could receive from either one.
+	if err := <-errCh; err != nil {
+		t.Fatalf("Wait() returned unexpected error: %v", err)
+	}
+	resp, ok := <-respCh
+	if !ok || resp.StatusCode != 0 {
+		t.Errorf("Wait() = %v, status received %v, want status 0", resp.StatusCode, ok)
 	}
 
 	if len(containers.WaitCalls) != 1 || containers.WaitCalls[0] != "container-id" {
