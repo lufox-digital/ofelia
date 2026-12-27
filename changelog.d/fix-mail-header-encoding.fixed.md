@@ -6,3 +6,6 @@
   left, or with such an address in `email-from`, no mail goes out. The mail had a broken
   address before
 - A line break in a list of `email-to` no longer breaks the address next to it
+- The attachments of a mail have a correct file name if the name of the job has characters
+  outside of ASCII, a quote or a line break. A line break in the name could add lines to the
+  header of an attachment

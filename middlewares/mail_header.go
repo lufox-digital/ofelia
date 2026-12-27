@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"mime"
 	netmail "net/mail"
+	"path/filepath"
 	"strings"
+
+	mail "github.com/go-mail/mail/v2"
 )
 
 // errMailAddressNotASCII reports an address that needs a mail server with the
@@ -55,6 +58,26 @@ func headerAddresses(list string) (addresses []string, leftOut []error) {
 		addresses = append(addresses, formatted)
 	}
 	return addresses, leftOut
+}
+
+// attachmentHeaders sets the headers with the file name of an attachment, which
+// has the name of the job in it. The mail library writes the name between quotes
+// as it is. That is wrong for a character outside of ASCII, a control character,
+// a quote and a backslash, so a name with one of them gets its headers here.
+func attachmentHeaders(name string) mail.FileSetting {
+	name = filepath.Base(name) // as the library does
+	if !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r > '~' || r == '"' || r == '\\' }) {
+		return mail.SetHeader(nil)
+	}
+
+	contentType := mime.TypeByExtension(filepath.Ext(name))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	return mail.SetHeader(map[string][]string{
+		"Content-Type":        {contentType},
+		"Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": name})},
+	})
 }
 
 func isASCII(s string) bool {

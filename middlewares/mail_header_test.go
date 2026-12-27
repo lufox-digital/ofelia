@@ -4,9 +4,12 @@
 package middlewares
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net"
 	netmail "net/mail"
 	"strings"
@@ -231,5 +234,69 @@ func TestMail_LongListOfReceivers(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The name of the job is in the subject and in the names of the attachments.
+func TestMail_JobNameInHeaders(t *testing.T) {
+	t.Parallel()
+
+	for jobName, fileName := range map[string]string{
+		"backup":             "backup",
+		"nightly backup":     "nightly backup",
+		"cologne/backup":     "backup",
+		"Tägliche Sicherung": "Tägliche Sicherung",
+		"Köln/Sicherung":     "Sicherung",
+		`a\b`:                `a\b`,
+		"a\r\nX-Other: b":    "a\r\nX-Other: b",
+	} {
+		t.Run(jobName, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := sendRecorded(t, MailConfig{EmailFrom: "ofelia@example.com", EmailTo: "ops@example.com"}, jobName)
+			require.NoError(t, err)
+
+			msg, err := netmail.ReadMessage(strings.NewReader(got.data))
+			require.NoError(t, err)
+			subject, err := (&mime.WordDecoder{}).DecodeHeader(msg.Header.Get("Subject"))
+			require.NoError(t, err)
+			assert.Contains(t, subject, "Job "+jobName+" finished")
+			assert.Empty(t, msg.Header.Get("X-Other"))
+
+			_, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+			require.NoError(t, err)
+			parts := multipart.NewReader(msg.Body, params["boundary"])
+			var files []string
+			for {
+				part, err := parts.NextRawPart()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				for key, values := range part.Header {
+					assert.True(t, isASCII(strings.Join(values, "")), "%s: %q", key, values)
+				}
+				assert.Empty(t, part.Header.Get("X-Other"))
+				if disposition := part.Header.Get("Content-Disposition"); disposition != "" {
+					kind, params, err := mime.ParseMediaType(disposition)
+					require.NoError(t, err, disposition)
+					assert.Equal(t, "attachment", kind)
+					files = append(files, params["filename"])
+					assert.NotEmpty(t, part.Header.Get("Content-Type"))
+					if jobName == `a\b` { // the parser also accepts it without the escape
+						assert.Contains(t, disposition, `filename="a\\b_`)
+					}
+					if jobName == "nightly backup" { // as the library writes it
+						assert.Equal(t, `attachment; filename="`+params["filename"]+`"`, disposition)
+						assert.Contains(t, part.Header.Get("Content-Type"), `; name="`+params["filename"]+`"`)
+					}
+				}
+			}
+			require.Len(t, files, 3)
+			for i, suffix := range []string{".stdout.log", ".stderr.log", ".stderr.json"} {
+				assert.True(t, strings.HasPrefix(files[i], fileName+"_"), files[i])
+				assert.True(t, strings.HasSuffix(files[i], suffix), files[i])
+			}
+		})
 	}
 }

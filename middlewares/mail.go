@@ -258,7 +258,7 @@ func (m *Mail) sendMail(ctx *core.Context) error {
 		attachOutput(msg, ctx, base)
 	}
 
-	msg.Attach(base+".stderr.json", mail.SetCopyFunc(func(w io.Writer) error {
+	msg.Attach(base+".stderr.json", attachmentHeaders(base+".stderr.json"), mail.SetCopyFunc(func(w io.Writer) error {
 		if _, err := w.Write(encodeRun(ctx)); err != nil {
 			return fmt.Errorf("write json attachment: %w", err)
 		}
@@ -309,7 +309,7 @@ func (m *Mail) subject(ctx *core.Context) string {
 // output gets no attachment (some SMTP servers reject zero-sized attachments).
 func attachOutput(msg *mail.Message, ctx *core.Context, base string) {
 	if ctx.Execution.OutputStream.TotalWritten() > 0 {
-		msg.Attach(base+".stdout.log", mail.SetCopyFunc(func(w io.Writer) error {
+		msg.Attach(base+".stdout.log", attachmentHeaders(base+".stdout.log"), mail.SetCopyFunc(func(w io.Writer) error {
 			if _, err := w.Write(ctx.Execution.OutputStream.Bytes()); err != nil {
 				return fmt.Errorf("write stdout attachment: %w", err)
 			}
@@ -318,7 +318,7 @@ func attachOutput(msg *mail.Message, ctx *core.Context, base string) {
 	}
 
 	if ctx.Execution.ErrorStream.TotalWritten() > 0 {
-		msg.Attach(base+".stderr.log", mail.SetCopyFunc(func(w io.Writer) error {
+		msg.Attach(base+".stderr.log", attachmentHeaders(base+".stderr.log"), mail.SetCopyFunc(func(w io.Writer) error {
 			if _, err := w.Write(ctx.Execution.ErrorStream.Bytes()); err != nil {
 				return fmt.Errorf("write stderr attachment: %w", err)
 			}
