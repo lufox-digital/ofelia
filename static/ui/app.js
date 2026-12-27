@@ -1866,8 +1866,8 @@ async function saveJob() {
   // now and to the job's row once the refresh has rendered it.
   document.getElementById('btn-jobs').focus();
   pendingJobFocus = name;
-  // Not awaited: the save is over once the server has confirmed it. The
-  // refresh has no time limit, and the next save must not wait for it.
+  // Not awaited: the save is over once the server has confirmed it, and the
+  // next save must not wait for the refresh.
   void refresh().finally(() => {
     // That refresh did not render the jobs (identical payload, network
     // error, sign-in needed): focus the row if it is there and focus is
@@ -2151,6 +2151,22 @@ const connection = (() => {
   };
 })();
 
+// A request without an answer keeps one of the connections to the server,
+// and a browser opens only six. With a request every 5 seconds, four wait at
+// the same time, which leaves connections for a save.
+const REFRESH_TIMEOUT_MS = 20000;
+// Not AbortSignal.timeout, which would also cut an answer that has begun: on
+// a slow connection, a long job list takes its time.
+function fetchDashboard(url) {
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(new DOMException('', 'TimeoutError')), REFRESH_TIMEOUT_MS);
+  return fetch(url, {signal: giveUp.signal}).finally(() => clearTimeout(timer));
+}
+function dashboardFailure(err) {
+  return err?.name === 'TimeoutError'
+    ? `no answer within ${REFRESH_TIMEOUT_MS / 1000} seconds`
+    : 'no connection to the daemon';
+}
 async function refresh() {
   // No session: every poll would answer 401 until the user signs in, and
   // each one would count against the per-IP rate limit. A successful
@@ -2167,7 +2183,7 @@ async function refresh() {
   const url = dashboardURL(historyFor);
   let text;
   try {
-    const resp = await fetch(url);
+    const resp = await fetchDashboard(url);
     // Ordering check sits before ANY state change: a slow, already-outpaced
     // response (e.g. a 401 from before the user signed in) must not reopen
     // the login dialog.
@@ -2183,11 +2199,12 @@ async function refresh() {
       return;
     }
     text = await resp.text();
-  } catch {
-    // Network drop (daemon restart, offline): keep the last state. A newer
-    // request that already succeeded makes this one no failure to report.
+  } catch (err) {
+    // Network drop (daemon restart, offline) or no answer in time: keep the
+    // last state. A newer request that already succeeded makes this one no
+    // failure to report.
     if (seq <= adoptedSeq) return;
-    connection.failed('no connection to the daemon');
+    connection.failed(dashboardFailure(err));
     return;
   }
   if (seq <= adoptedSeq) return; // outpaced while the body streamed
