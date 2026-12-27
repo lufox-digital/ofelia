@@ -1857,9 +1857,9 @@ async function saveJob() {
   // now and to the job's row once the refresh has rendered it.
   document.getElementById('btn-jobs').focus();
   pendingJobFocus = name;
-  try {
-    await refresh();
-  } finally {
+  // Not awaited: the save is over once the server has confirmed it. The
+  // refresh has no time limit, and the next save must not wait for it.
+  void refresh().finally(() => {
     // That refresh did not render the jobs (identical payload, network
     // error, sign-in needed): focus the row if it is there and focus is
     // still where the save left it, and let the request expire, so a
@@ -1870,7 +1870,7 @@ async function saveJob() {
       if (at === document.body || at?.id === 'btn-jobs') focusJobName(name, true);
       pendingJobFocus = null;
     }
-  }
+  });
 }
 
 /* role="switch" overrides the input's implicit checkbox role, and with it
