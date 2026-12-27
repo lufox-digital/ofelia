@@ -302,8 +302,15 @@ func (m *Mail) subject(ctx *core.Context) string {
 	}
 	_ = tmpl.Execute(buf, ctx)
 
-	return buf.String()
+	return subjectUnescaper.Replace(buf.String())
 }
+
+// subjectUnescaper undoes the escaping of an HTML template, because a subject is
+// plain text. It replaces only what the template writes: html.UnescapeString
+// also changes fixed text, such as "&section=2" in a link.
+var subjectUnescaper = strings.NewReplacer(
+	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&#34;", `"`, "&#39;", "'", "&#43;", "+",
+)
 
 // attachOutput attaches stdout and stderr as log files. A stream without
 // output gets no attachment (some SMTP servers reject zero-sized attachments).

@@ -9,3 +9,5 @@
 - The attachments of a mail have a correct file name if the name of the job has characters
   outside of ASCII, a quote or a line break. A line break in the name could add lines to the
   header of an attachment
+- The subject of a mail shows `&`, `<`, `>`, `+` and quotes as they are, for example for a
+  job `R&D`, and not as `R&amp;D`

@@ -237,6 +237,35 @@ func TestMail_LongListOfReceivers(t *testing.T) {
 	}
 }
 
+// A subject is plain text: the characters of its values stay as they are.
+func TestMail_Subject(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		template string
+		err      error
+		want     string
+	}{
+		{"", nil, "[Execution successful] Job R&D+ \"nightly\" finished in "},
+		{"[{{status .Execution}}] <{{.Job.GetName}}>", nil, `[successful] <R&D+ "nightly">`},
+		{"Q&A: {{.Job.GetName}}: {{.Execution.Error}}", errors.New("exit <1> isn't 0"), `Q&A: R&D+ "nightly": exit <1> isn't 0`},
+		{"{{status .Execution}}: {{.Execution.Error}}.", nil, "successful: ."},
+		{"{{status .Execution}} https://example.com/?a=1&section=2", nil, "successful https://example.com/?a=1&section=2"},
+	} {
+		t.Run(tc.template, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, job := setupTestContext(t)
+			job.Name = `R&D+ "nightly"`
+			ctx.Start()
+			ctx.Stop(tc.err)
+			mailer, ok := NewMail(&MailConfig{EmailTo: "ops@example.com", EmailSubject: tc.template}).(*Mail)
+			require.True(t, ok)
+			assert.True(t, strings.HasPrefix(mailer.subject(ctx), tc.want), mailer.subject(ctx))
+		})
+	}
+}
+
 // The name of the job is in the subject and in the names of the attachments.
 func TestMail_JobNameInHeaders(t *testing.T) {
 	t.Parallel()
@@ -247,7 +276,9 @@ func TestMail_JobNameInHeaders(t *testing.T) {
 		"cologne/backup":     "backup",
 		"Tägliche Sicherung": "Tägliche Sicherung",
 		"Köln/Sicherung":     "Sicherung",
+		`backup "full"`:      `backup "full"`,
 		`a\b`:                `a\b`,
+		"R&D":                "R&D",
 		"a\r\nX-Other: b":    "a\r\nX-Other: b",
 	} {
 		t.Run(jobName, func(t *testing.T) {
