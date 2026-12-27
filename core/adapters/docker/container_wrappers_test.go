@@ -247,16 +247,14 @@ func TestContainerServiceAdapter_Wait_ReturnsExitStatus(t *testing.T) {
 		},
 	})
 
+	// Wait closes both channels at its end, so a select over them can receive
+	// from the closed one and miss the outcome. Read one after the other.
 	respCh, errCh := adapter.Wait(context.Background(), "abc123")
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("Wait reported error: %v", err)
-		}
-	case resp := <-respCh:
-		if resp.StatusCode != 137 {
-			t.Errorf("Wait returned status %d, want 137", resp.StatusCode)
-		}
+	if err := <-errCh; err != nil {
+		t.Fatalf("Wait reported error: %v", err)
+	}
+	if resp := <-respCh; resp.StatusCode != 137 {
+		t.Errorf("Wait returned status %d, want 137", resp.StatusCode)
 	}
 }
 
@@ -274,13 +272,11 @@ func TestContainerServiceAdapter_Wait_PropagatesDaemonError(t *testing.T) {
 	})
 
 	respCh, errCh := adapter.Wait(context.Background(), "missing")
-	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Fatal("Wait on a missing container returned nil error")
-		}
-	case resp := <-respCh:
-		t.Fatalf("Wait on a missing container returned a status (%d) instead of an error", resp.StatusCode)
+	if err := <-errCh; err == nil {
+		t.Error("Wait on a missing container returned no error")
+	}
+	if resp, ok := <-respCh; ok {
+		t.Errorf("Wait on a missing container returned a status (%d)", resp.StatusCode)
 	}
 }
 
