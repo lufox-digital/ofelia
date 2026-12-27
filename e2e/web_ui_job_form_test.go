@@ -71,9 +71,20 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	}
 	// Every save request (/api/jobs/create or /update) is counted, and held
 	// until window.__release() while window.__hold is set. A held request
-	// ends early only when its signal aborts it.
+	// ends early only when its signal aborts it. While window.__holdLists is
+	// set, the answers with the job list wait for window.__releaseLists(n),
+	// which hands over those of the first n requests.
 	const hold = `(() => { const f = window.fetch; window.__saves = 0; window.__hold = true;
+		let lists = [];
+		window.__releaseLists = n => {
+			lists.filter(l => l.seq <= n).forEach(l => l.send());
+			lists = lists.filter(l => l.seq > n);
+		};
 		window.fetch = (u, o) => {
+			if (window.__holdLists && String(u).startsWith('/api/dashboard')) {
+				const seq = refreshSeq, answer = f(u, o);
+				return new Promise(resolve => lists.push({seq, send: () => resolve(answer)}));
+			}
 			if (!/^\/api\/jobs\/(create|update)$/.test(String(u))) return f(u, o);
 			window.__saves++;
 			if (!window.__hold) return f(u, o);
@@ -219,7 +230,7 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 		t.Fatalf("after a create while typing on: command|name read-only|button = %q, want the correction kept in an edit of the new job", got)
 	}
 	err = chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`window.__hold = false`),
+		chromedp.Evaluate[chromedp.Void](`window.__hold = false; window.__holdLists = true`),
 		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
 	)
 	if err != nil {
@@ -227,9 +238,12 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	}
 	waitFor("the correction is saved as an update", `document.getElementById('liveStatus').textContent === 'Job "e2e-form-typed" updated.'`, 15*time.Second)
 
-	// 3. A save without an answer ends after the bounded wait.
+	// 3. The next save does not wait for the job list that the page loads
+	// after the last one. The arrival of that list does not end the save, and
+	// it leaves the tab and the focus alone. A save without an answer ends
+	// after the bounded wait.
 	err = chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),
+		chromedp.Evaluate[chromedp.Void](`window.__hold = true; window.__savesAt = window.__saves`),
 		chromedp.Click(chromedp.CSS(`#btn-form`)),
 		chromedp.SendKeys(chromedp.CSS(`#jobName`), "e2e-form-hang"),
 		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
@@ -239,6 +253,28 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit a save that hangs: %v", err)
 	}
+	const running = `String(window.__saves - window.__savesAt) + '|' + String(` + busy + `)`
+	if got = read("count the saves", running); got != "1|true" {
+		t.Fatalf("save requests|button busy while the job list still loads = %q, want 1|true", got)
+	}
+	// arrive hands over the lists of all requests up to the expression n.
+	arrive := func(n string) {
+		t.Helper()
+		if _, err := chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`window.__listAt = `+n+`; window.__releaseLists(window.__listAt)`)); err != nil {
+			t.Fatalf("answer the held job lists: %v", err)
+		}
+		waitFor("the job list arrives", `adoptedSeq >= window.__listAt`, 15*time.Second)
+	}
+	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('jobCommand').focus(); window.__holdLists = false`)); err != nil {
+		t.Fatalf("go back to a field: %v", err)
+	}
+	arrive(`refreshSeq`)
+	if got = read("count the saves", running); got != "1|true" {
+		t.Fatalf("save requests|button busy after the job list arrived = %q, want 1|true", got)
+	}
+	if got = read("read the tab and the focus", `document.getElementById('btn-form').getAttribute('aria-selected') + '|' + document.activeElement.id`); got != "true|jobCommand" {
+		t.Fatalf("form tab selected|focus after the job list arrived = %q, want true|jobCommand", got)
+	}
 	waitFor("the hanging save ends", `!(`+busy+`)`, 40*time.Second)
 	// The toast fills its live region 50 ms after it clears it.
 	waitFor("the timeout is reported", `document.getElementById('liveAlert').textContent !== ''`, 5*time.Second)
@@ -247,7 +283,33 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 		t.Fatalf("timeout message = %q, want it to say there was no answer, to check the list, and not claim the job was not created", got)
 	}
 
-	// 4. An unset list option has its row in the Config tab; job
+	// 4. Of two quick saves, the focus goes to the job of the last one, also
+	// when the list for the first one arrives after both. The first save is
+	// the form that is still there from the timeout.
+	err = chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__hold = false; window.__holdLists = true`),
+		chromedp.Click(chromedp.CSS(`#notice .notice-close`)), // it covers the button
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('liveStatus').textContent === 'Job "e2e-form-hang" created.'`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__firstList = refreshSeq`),
+		chromedp.Click(chromedp.CSS(`#btn-form`)),
+		chromedp.SendKeys(chromedp.CSS(`#jobName`), "e2e-form-last"),
+		chromedp.SendKeys(chromedp.CSS(`#jobSchedule`), "@hourly"),
+		chromedp.SendKeys(chromedp.CSS(`#jobCommand`), "echo last"),
+		chromedp.Click(chromedp.CSS(`#formSubmitBtn`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('liveStatus').textContent === 'Job "e2e-form-last" created.'`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__holdLists = false`),
+	)
+	if err != nil {
+		t.Fatalf("save two jobs quickly: %v", err)
+	}
+	arrive(`window.__firstList`)
+	arrive(`refreshSeq`)
+	if got = read("read the focus", `document.activeElement.dataset.job + '/' + document.activeElement.dataset.action`); got != "e2e-form-last/history" {
+		t.Fatalf("focus after two quick saves = %q, want the name of the last job", got)
+	}
+
+	// 5. An unset list option has its row in the Config tab; job
 	// collections and the webhook manager, which the server sends as null
 	// too, do not.
 	err = chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#btn-config`)))
