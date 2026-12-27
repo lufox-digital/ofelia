@@ -1604,10 +1604,13 @@ async function apiPost(url, body, {onError, timeoutMs} = {}) {
    all that differs, so the post → toast → refresh sequence lives once.
    The confirmation gate lives inside the action (not a wrapper), so
    there is no unconfirmed delete entry point to call by mistake. */
-function jobAction(endpoint, past, confirmMsg) {
+function jobAction(endpoint, past, confirmMsg, onDone) {
   return async (name) => {
     if (confirmMsg && !(await confirmDialog(confirmMsg(name)))) return;
-    if (await apiPost(endpoint, {name})) toast.success(`Job "${name}" ${past}.`);
+    if (await apiPost(endpoint, {name})) {
+      onDone?.(name);
+      toast.success(`Job "${name}" ${past}.`);
+    }
     void refresh();
   };
 }
@@ -1615,7 +1618,13 @@ const runJob = jobAction('/api/jobs/run', 'started');
 const disableJob = jobAction('/api/jobs/disable', 'paused');
 const enableJob = jobAction('/api/jobs/enable', 'resumed');
 const deleteJob = jobAction('/api/jobs/delete', 'deleted',
-  n => `Job "${n}" will be deleted. This cannot be undone.`);
+  n => `Job "${n}" will be deleted. This cannot be undone.`,
+  n => {
+    rememberChange(n, null);
+    // The server creates a job that an update names and that does not
+    // exist: a form left open on this one would bring it back.
+    if (editing === n) resetForm();
+  });
 
 /* The delete confirmation, in the page's own styles. Resolves true for
    Delete, false for Cancel, Escape or a click on the backdrop. Cancel
@@ -1823,9 +1832,9 @@ async function saveJob() {
     }});
   if (!ok) return; // keep the form as-is so the user can correct and retry
   // Until a dashboard request sent after this point is adopted, the job
-  // list still holds the values from before the update; Edit takes them
-  // from here instead.
-  if (done === 'updated') rememberUpdate(name, {type, schedule, command, image, container, file, service, exec, user});
+  // list still holds the values from before the save, or those of a deleted
+  // job with this name; Edit takes them from here instead.
+  rememberChange(name, {type, schedule, command, image, container, file, service, exec, user});
   toast.success(`Job "${name}" ${done}.`);
   // The user changed the form or opened another job meanwhile: the form
   // and the tab are theirs now, so only the job list is refreshed. A form
@@ -1899,11 +1908,12 @@ let staleNotice = null;
 function dropStaleNotice() {
   if (staleNotice) { toast.dismiss(staleNotice); staleNotice = null; }
 }
-// Per job, the values of its last successful update and the last dashboard
-// request sent before that update succeeded (see saveJob).
-const savedUpdates = new Map();
-function rememberUpdate(name, fields) {
-  savedUpdates.set(name, {fields, seq: refreshSeq});
+// Per job, the values of its last successful save, or null after it was
+// deleted, and the last dashboard request sent before that succeeded (see
+// saveJob).
+const jobChanges = new Map();
+function rememberChange(name, fields) {
+  jobChanges.set(name, {fields, seq: refreshSeq});
 }
 /* The user opened this job again while its update was in flight: Edit
    filled the form from the job list, which still held the values from
@@ -1913,7 +1923,7 @@ function settleReopenedForm(name, done, state) {
   if (done !== 'updated' || editing !== name || reopened?.name !== name || reopened.state <= state) return;
   if (reopened.state === formState) {
     // Nothing typed since: the form shows what was saved.
-    fillForm(savedUpdates.get(name).fields);
+    fillForm(jobChanges.get(name).fields);
     return;
   }
   // Typed since: the input stays, and the user is told what the rest of
@@ -1940,6 +1950,16 @@ function fillForm({type, schedule, command, image, container, file, service, exe
 function editJob(name) {
   const j = jobByName(name);
   if (!j) return;
+  // Saved or deleted, and the job list is not yet from after that.
+  let change = jobChanges.get(name);
+  if (change && adoptedSeq > change.seq) {
+    jobChanges.delete(name);
+    change = undefined;
+  }
+  if (change && !change.fields) {
+    toast.info(`Job "${name}" was deleted. The job list is not up to date yet.`);
+    return;
+  }
   dropStaleNotice();
   clearFieldErrors();
   const nameEl = document.getElementById('jobName');
@@ -1969,10 +1989,7 @@ function editJob(name) {
   }
   document.getElementById('jobUser').value = user;
   setExecSwitch(j.config.Exec || false);
-  // Updated, and the job list is not yet from after the update.
-  const saved = savedUpdates.get(name);
-  if (saved && adoptedSeq <= saved.seq) fillForm(saved.fields);
-  else savedUpdates.delete(name);
+  if (change) fillForm(change.fields);
   editing = name;
   reopened = {name, state: formState};
   updateFormChrome();
