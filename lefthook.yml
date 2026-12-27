@@ -138,7 +138,7 @@ commit-msg:
           echo "❌ Missing DCO sign-off!"
           echo ""
           echo "All commits must include a Signed-off-by trailer."
-          echo "Use: git commit --signoff -m \"your message\""
+          echo "Use: git commit -S --signoff -m \"your message\""
           echo ""
           echo "See CONTRIBUTING.md for details."
           exit 1

@@ -5,6 +5,7 @@ Thank you for your interest in contributing to Ofelia! This document provides gu
 ## Table of Contents
 
 - [Developer Certificate of Origin (DCO)](#developer-certificate-of-origin-dco)
+- [Signed Commits](#signed-commits)
 - [Development Setup](#development-setup)
 - [Testing Strategy](#testing-strategy)
 - [Code Style](#code-style)
@@ -20,10 +21,12 @@ it under the project's open-source license. This is the
 
 ### How to sign off
 
-Add `--signoff` (or `-s`) to your `git commit` command:
+Add `--signoff` (or `-s`) to your `git commit` command. `-S` adds the signature
+that a commit needs as well. It works only after you
+[set up signing](#signed-commits) once:
 
 ```bash
-git commit --signoff -m "feat(core): add new scheduler algorithm"
+git commit -S --signoff -m "feat(core): add new scheduler algorithm"
 ```
 
 This appends a line like:
@@ -33,14 +36,14 @@ Signed-off-by: Your Name <your.email@example.com>
 ```
 
 If you have already made commits without sign-off, you can amend or rebase to
-add it:
+add it. Replace `N` with the number of commits:
 
 ```bash
 # Amend the last commit
-git commit --amend --signoff --no-edit
+git commit --amend -S --signoff --no-edit
 
 # Rebase and sign off all commits on your branch
-git rebase --signoff HEAD~N   # where N is the number of commits
+git rebase -S --signoff HEAD~N
 ```
 
 ### Automated enforcement
@@ -48,6 +51,55 @@ git rebase --signoff HEAD~N   # where N is the number of commits
 The project's lefthook `commit-msg` hook validates the presence of
 `Signed-off-by` locally. CI also checks all commits in a pull request via the
 [DCO GitHub App](https://github.com/apps/dco).
+
+## Signed Commits
+
+Every commit also needs a cryptographic signature. The `main` branch accepts
+only commits that GitHub shows as **Verified**, so a pull request with an
+unsigned commit cannot be merged. The `Signed-off-by` line is no signature; a
+commit needs both.
+
+The shortest way is to sign with an SSH key (Git 2.34 or later). If you sign
+with GPG already, that works too: the public GPG key must be in your GitHub
+account, and step 3 applies to it as well.
+
+1. If you have no SSH key, create one:
+
+   ```bash
+   ssh-keygen -t ed25519
+   ```
+
+2. [Add the public key to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account)
+   and select **Signing Key** as the key type. A key that is there for
+   authentication does not count; add it a second time.
+3. Use an email address for your commits that is
+   [verified in your GitHub account](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/verifying-your-email-address).
+   `git config user.email` shows the current one, and
+   `git config user.email you@example.com` changes it for this clone.
+4. Tell git to sign with the key, in your clone of Ofelia. Replace the path if
+   the file of your key has another name:
+
+   ```bash
+   git config gpg.format ssh
+   git config user.signingkey ~/.ssh/id_ed25519.pub
+   git config commit.gpgsign true
+   ```
+
+From then on, git signs each commit in this clone. The `-S` in the commands of
+this guide signs a commit also without the last setting. After a push, GitHub
+shows **Verified** next to the commit.
+
+To sign the commits that are already on your branch, rebase it onto the current
+`main`. The first command is needed only once. `origin` must be your fork
+(`git remote -v` shows it). The rebase removes merge commits. If you changed
+something in one, check that the change is still there before you push:
+
+```bash
+git remote add upstream https://github.com/lufox-digital/ofelia.git
+git fetch upstream
+git rebase --force-rebase -S upstream/main
+git push --force-with-lease origin HEAD
+```
 
 ## Development Setup
 
@@ -316,7 +368,7 @@ The Go behaviours behind these cases are described in [filepath-globs.md](https:
 
 ### PR Checklist
 
-- [ ] All commits are signed off (`git commit --signoff`) per [DCO](#developer-certificate-of-origin-dco)
+- [ ] All commits have a [signature](#signed-commits) and are signed off (`git commit -S --signoff`) per [DCO](#developer-certificate-of-origin-dco)
 - [ ] Tests added for new functionality
 - [ ] All tests pass (`go test -tags=integration,e2e -v ./...`)
 - [ ] Code follows project style guidelines
