@@ -1452,6 +1452,22 @@ python3 -c "import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass('Passwor
 
 **Without authentication:** the API can create and run jobs, including local jobs that execute commands on the host. The daemon logs a warning at startup when the web UI runs without authentication, and a stronger one when `web-address` is reachable from other hosts. When the config does not load at startup, the daemon does not know whether it turns authentication on, so it does not start the web UI unless `web-auth-enabled` is set by flag or environment; fix the config and restart. The web UI starts as before only when the config path is a plain path (no `*`, `?` or `[`, and on Linux and macOS no `\`) that does not exist or is a directory. A symlink at that path counts as a config file, even when its target is missing or is a directory, because a mounted config (for example a Kubernetes ConfigMap) can briefly point to nothing while it is updated.
 
+### Web UI Below a Path
+
+A reverse proxy can serve the web UI below a path, for example at
+`https://tools.example.org/ofelia/`. Ofelia needs no setting for that. The proxy has to do this:
+
+- Remove the path from each request: `/ofelia/api/dashboard` arrives at Ofelia as `/api/dashboard`.
+- Redirect the address without the slash at the end, `/ofelia`, to `/ofelia/`. Without that slash, the browser looks for the files of the page and the API outside of the path.
+- Pass the original `Host` header, if browsers reach the proxy over plain HTTP. Ofelia otherwise takes each request that changes something for a request from another site, and refuses it with 403.
+
+The session cookie of [Web UI Authentication](#web-ui-authentication) is valid for the whole host name:
+
+- The browser sends it also to the other services on that host. Use a host name of its own if you do not trust them.
+- Two Ofelia instances on one host name end each other's session: a sign-in to one signs you out of the other.
+
+Add the proxy to `web-trusted-proxies`, and let it send `X-Forwarded-For`. The limit of sign-in attempts then counts the clients and not the proxy.
+
 ### Input Validation
 
 Ofelia provides two levels of input validation:

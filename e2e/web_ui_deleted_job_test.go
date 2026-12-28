@@ -104,7 +104,7 @@ func TestE2E_WebUI_EditAfterDelete(t *testing.T) {
 	}
 	// From here on the job list stays as it is: every request for it fails.
 	do("fail the job list", chromedp.Evaluate[chromedp.Void](`(() => { const f = window.fetch; window.__failDash = true;
-		window.fetch = (u, o) => window.__failDash && String(u).startsWith('/api/dashboard')
+		window.fetch = (u, o) => window.__failDash && String(u).startsWith('api/dashboard')
 			? Promise.resolve(new Response('', {status: 503})) : f(u, o); })()`))
 
 	// Updated, then deleted: its row is still there, but Edit does not open

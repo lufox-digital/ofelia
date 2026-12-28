@@ -88,8 +88,8 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 	// answer has been handled once window.__jobReq.done is true.
 	const hold = `(() => { const f = (window.__fetch ??= window.fetch); window.__jobReq = {n: 0, done: false};
 		window.fetch = async (u, o) => {
-			if (window.__failDash && String(u).includes('/api/dashboard')) return new Response('', {status: 503});
-			if (!String(u).startsWith('/api/jobs/') || window.__jobReq.n++) return f(u, o);
+			if (window.__failDash && String(u).includes('api/dashboard')) return new Response('', {status: 503});
+			if (!String(u).startsWith('api/jobs/') || window.__jobReq.n++) return f(u, o);
 			try { await new Promise(r => { window.__release = r; }); return await f(u, o); }
 			finally { setTimeout(() => { window.__jobReq.done = true; }, 100); }
 		}; })()`
@@ -337,7 +337,7 @@ func TestE2E_WebUI_ReopenDuringUpdate(t *testing.T) {
 
 	// Once the job list is from after the update, Edit takes the job from
 	// it again: here another tab has changed the job since.
-	other := fmt.Sprintf(`apiPost('/api/jobs/update', {name: %q, type: 'local', schedule: '@hourly', command: 'echo other tab',
+	other := fmt.Sprintf(`apiPost('api/jobs/update', {name: %q, type: 'local', schedule: '@hourly', command: 'echo other tab',
 		image: '', container: '', file: '', service: '', exec: false, user: ''})`, job)
 	if _, err = chromedp.Run(ctx, chromedp.Evaluate[chromedp.Void](other)); err != nil {
 		t.Fatalf("update the job from another tab: %v", err)
