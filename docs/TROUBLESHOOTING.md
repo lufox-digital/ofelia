@@ -101,6 +101,10 @@ ls -la /var/run/docker.sock
    - Start Docker Desktop application
    - Wait for "Docker Desktop is running" status
 
+5. **No Docker on this host, only `job-local` jobs**:
+   - The daemon starts without Docker under the conditions in the [README](../README.md#for-local-jobs-only-job-local)
+   - `starting without Docker` in the log on a host that has Docker means that Ofelia did not find the socket at startup: it is not mounted into the container, it has another path, or Docker had not started yet. Jobs in container labels are then not loaded until a restart. Set `DOCKER_HOST`, and the daemon stops in this case instead
+
 ### Docker Socket with User Namespace Remapping
 
 **Symptoms**:

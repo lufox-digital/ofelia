@@ -19,6 +19,9 @@ import (
 // run is rejected the same way from every source. Middlewares and
 // registration are left to the caller.
 func (c *Config) assembleJob(name string, j jobConfig) error {
+	if _, local := j.(*LocalJobConfig); c.noDocker != nil && !local {
+		return errNeedsDocker
+	}
 	_ = defaults.Set(j)
 	switch j := j.(type) {
 	case *ExecJobConfig:

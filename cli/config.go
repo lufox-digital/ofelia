@@ -151,6 +151,7 @@ type Config struct {
 	configModTime     time.Time
 	sh                *core.Scheduler
 	dockerHandler     *DockerHandler
+	noDocker          error                // why the daemon runs without Docker, or nil; set by connectDocker only
 	metricsRecorder   core.MetricsRecorder // nil when metrics are off
 	logger            *slog.Logger
 	levelVar          *slog.LevelVar
@@ -714,9 +715,9 @@ func BuildFromString(configStr string, logger *slog.Logger) (*Config, error) {
 
 // InitializeApp turns a parsed Config into a runnable daemon: it creates the
 // scheduler, sets up notification deduplication, connects to Docker and merges
-// the label-defined jobs, initializes the webhook manager once both sources are
+// the label-defined jobs (or runs without it, see connectDocker), initializes the webhook manager once both sources are
 // known, then attaches the middlewares and registers every job. Returns an
-// error when the Docker connection or the webhook manager cannot be set up.
+// error when a needed Docker connection or the webhook manager cannot be set up.
 // Call this only once at app init.
 func (c *Config) InitializeApp() error {
 	c.sh = core.NewSchedulerWithOptions(c.logger, c.metricsRecorder, 0)
@@ -726,10 +727,9 @@ func (c *Config) InitializeApp() error {
 
 	// Init Docker and merge labels BEFORE webhook manager, so label-defined
 	// webhooks are collected into WebhookConfigs before InitManager runs.
-	if err := c.initDockerHandler(); err != nil {
+	if err := c.connectDocker(); err != nil {
 		return err
 	}
-	c.mergeJobsFromDockerContainers()
 
 	// Initialize webhook manager after all sources (INI + labels) are collected
 	if c.WebhookConfigs.inUse() {

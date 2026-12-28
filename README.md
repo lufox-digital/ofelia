@@ -62,6 +62,15 @@ Label your Docker containers and let this Go-powered daemon handle the schedule.
 
 No Docker required - runs commands directly on the host system.
 
+The daemon starts without Docker if all of this is true:
+
+- the config file has `job-local` jobs, and no other jobs and no `[compose-project]`
+- `DOCKER_HOST` is not set, and the default Docker socket does not exist
+- none of these settings is used: `filters`, `include-stopped`, `docker-poll-interval`, `startup-retry-count`, `allow-host-jobs-from-labels`, `job-exec-label-scope`
+- the file of `--state-file`, if there is one, has only local jobs
+
+It then logs a warning. It loads no jobs from container labels, and it refuses jobs that need Docker, until you restart it with Docker. In every other case, the daemon stops at startup if it cannot connect to Docker.
+
 ### Optional environment variables
 
 - `DOCKER_API_VERSION`: Force a specific Docker API version (not recommended, auto-negotiation works)

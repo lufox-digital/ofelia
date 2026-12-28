@@ -302,7 +302,7 @@ You can enable `include-stopped` via the env var **`OFELIA_DOCKER_INCLUDE_STOPPE
 
 #### Retry the Docker connection at startup (OFELIA_DOCKER_STARTUP_RETRY_*, --docker-startup-retry-*)
 
-Ofelia pings Docker once at startup and exits when that ping fails. On a TCP-based Docker host — a socket proxy, a remote daemon, Docker-in-Docker — the daemon is often not reachable yet in the first seconds after the stack comes up, and Ofelia exits before it becomes reachable ([#522](https://github.com/lufox-digital/ofelia/issues/522)).
+Ofelia pings Docker once at startup and exits when that ping fails, unless it can [run without Docker](../README.md#for-local-jobs-only-job-local). On a TCP-based Docker host — a socket proxy, a remote daemon, Docker-in-Docker — the daemon is often not reachable yet in the first seconds after the stack comes up, and Ofelia exits before it becomes reachable ([#522](https://github.com/lufox-digital/ofelia/issues/522)).
 
 Two settings make it wait instead. Both are available as an environment variable, a flag, and a key under `[docker]`:
 
