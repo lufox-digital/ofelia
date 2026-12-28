@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-28
+
+Fixes for mail with characters outside of ASCII, and for saving and editing jobs
+in the web UI. No option changes.
+
+**When you upgrade:** look for an address in `email-from` or `email-to` that itself
+has a character outside of ASCII, such as `jörg@example.com`, and change it. With such
+an address in `email-from`, no mail goes out. In `email-to`, the mailer leaves out this
+receiver and logs an error for each mail. A name with such a character is fine.
+
+### Fixed
+
+- The name in `email-to` and `email-from` can have characters outside of ASCII, for
+  example `Jörg <joerg@example.com>`. With such a name, 2.1.2 sends no mail, also not
+  to the other receivers of the list. A name in `email-to` still cannot have a comma.
+  `ofelia validate` still reports an address with a name in a job, and with
+  `enable-strict-validation` the daemon does not load that file. In `[global]`, such an
+  address passes ([#1090](https://github.com/lufox-digital/ofelia/pull/1090))
+- An address itself cannot have such a character. The mailer leaves out
+  `jörg@example.com` in `email-to`, logs an error for each mail, and sends to the other
+  receivers. If no receiver is left, or with such an address in `email-from`, no mail
+  goes out. In 2.1.2, the mail has a broken address, or does not go out if the address
+  has a name too ([#1090](https://github.com/lufox-digital/ofelia/pull/1090))
+- A line break in a list of `email-to` no longer breaks the address next to it
+  ([#1090](https://github.com/lufox-digital/ofelia/pull/1090))
+- The attachments of a mail have a correct file name if the name of the job has
+  characters outside of ASCII, a quote or a line break. In 2.1.2, a line break in the
+  name can add lines to the header of an attachment
+  ([#1090](https://github.com/lufox-digital/ofelia/pull/1090))
+- The subject of a mail shows `&`, `<`, `>`, `+` and quotes as they are, for example
+  for a job `R&D`, and not as `R&amp;D`
+  ([#1090](https://github.com/lufox-digital/ofelia/pull/1090))
+- In the web UI, a job can be saved while the page still loads the job list after the
+  last save. 2.1.2 refuses the save with "A save is still in progress". If the request
+  for the list gets no answer, 2.1.2 refuses every save while that request stays open
+  ([#1093](https://github.com/lufox-digital/ofelia/pull/1093))
+- In the web UI, the edit form no longer opens with the values of a job that was
+  deleted on the page. In 2.1.2, this happens in the seconds before the page has loaded
+  the job list again. Saving the form then creates the deleted job again, or overwrites
+  a new job with the same name. A form that is open for a job is cleared when that job
+  is deleted on the page ([#1094](https://github.com/lufox-digital/ofelia/pull/1094))
+- In the web UI, a request for the job list ends when no answer begins within 20
+  seconds. After two such requests in a row, the page says that the dashboard is not
+  updating and why. In 2.1.2, such requests can take all connections of the browser to
+  the server, and then a save gets no answer either ([#1094](https://github.com/lufox-digital/ofelia/pull/1094))
+
 ## [2.1.2] - 2026-12-26
 
 Two fixes in the check of the mail addresses of a job. The daemon sends mail as
