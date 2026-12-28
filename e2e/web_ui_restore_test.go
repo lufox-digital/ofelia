@@ -448,8 +448,8 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 				window.__realFetch = window.fetch;
 				window.fetch = (u, o) => {
 					const s = String(u);
-					if (s.includes('/api/jobs/create')) return Promise.resolve(new Response('', { status: 201 }));
-					if (s.includes('/api/dashboard')) return Promise.reject(new TypeError('stubbed'));
+					if (s.includes('api/jobs/create')) return Promise.resolve(new Response('', { status: 201 }));
+					if (s.includes('api/dashboard')) return Promise.reject(new TypeError('stubbed'));
 					return window.__realFetch(u, o);
 				};
 				document.getElementById('jobName').value = '`+job+`';
@@ -484,8 +484,8 @@ func TestE2E_WebUI_ToastAndFocusRestore(t *testing.T) {
 			chromedp.Evaluate[chromedp.Void](`(() => {
 				window.fetch = (u, o) => {
 					const s = String(u);
-					if (s.includes('/api/jobs/create')) return Promise.resolve(new Response('', { status: 201 }));
-					if (s.includes('/api/dashboard')) return Promise.reject(new TypeError('stubbed'));
+					if (s.includes('api/jobs/create')) return Promise.resolve(new Response('', { status: 201 }));
+					if (s.includes('api/dashboard')) return Promise.reject(new TypeError('stubbed'));
 					return window.__realFetch(u, o);
 				};
 				switchTab('form');

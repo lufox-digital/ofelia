@@ -81,11 +81,11 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 			lists = lists.filter(l => l.seq > n);
 		};
 		window.fetch = (u, o) => {
-			if (window.__holdLists && String(u).startsWith('/api/dashboard')) {
+			if (window.__holdLists && String(u).startsWith('api/dashboard')) {
 				const seq = refreshSeq, answer = f(u, o);
 				return new Promise(resolve => lists.push({seq, send: () => resolve(answer)}));
 			}
-			if (!/^\/api\/jobs\/(create|update)$/.test(String(u))) return f(u, o);
+			if (!/^api\/jobs\/(create|update)$/.test(String(u))) return f(u, o);
 			window.__saves++;
 			if (!window.__hold) return f(u, o);
 			return new Promise((resolve, reject) => {
@@ -140,7 +140,7 @@ func TestE2E_WebUI_JobFormAndConfig(t *testing.T) {
 	// b here, unheld.
 	err = chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__hold = false`),
-		chromedp.Evaluate[chromedp.Void](`void apiPost('/api/jobs/create',
+		chromedp.Evaluate[chromedp.Void](`void apiPost('api/jobs/create',
 			{name: 'e2e-form-b', type: 'local', schedule: '@hourly', command: 'echo b'}).then(() => refresh())`),
 		chromedp.WaitVisible(chromedp.CSS(`#jobs tbody button[data-action="edit"][data-job="e2e-form-b"]`)),
 		chromedp.Evaluate[chromedp.Void](`window.__hold = true`),

@@ -944,9 +944,11 @@ function adoptHistoryFingerprint(job, value) {
 }
 /* The poll URL. The open job's history rides along, and the fingerprint
    of the runs already held rides with it so the server can omit them. */
+// Relative, as every request URL here: a reverse proxy can serve the page
+// below a path, and a URL with a slash at the start would leave that path.
 function dashboardURL(historyFor) {
-  if (!historyFor) return '/api/dashboard';
-  let url = `/api/dashboard?history=${encodeURIComponent(historyFor)}`;
+  if (!historyFor) return 'api/dashboard';
+  let url = `api/dashboard?history=${encodeURIComponent(historyFor)}`;
   // Only for the job the fingerprint was issued for — see historyFp.
   if (historyFp !== null && historyFpJob === historyFor) {
     url += `&historyFp=${encodeURIComponent(historyFp)}`;
@@ -986,7 +988,7 @@ async function loadHistory(name) {
 
   let runs;
   try {
-    const resp = await fetch(`/api/jobs/${encodeURIComponent(name)}/history`);
+    const resp = await fetch(`api/jobs/${encodeURIComponent(name)}/history`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     runs = await resp.json();
   } catch {
@@ -1481,7 +1483,7 @@ function setSignedIn(username) {
 // script, so its top-level call cannot await, and the chain handles its
 // own rejection.
 function checkAuth() {
-  fetch('/api/auth/status')
+  fetch('api/auth/status')
     .then((resp) => (resp.ok ? resp.json() : null))
     .then((s) => {
       if (!s?.authEnabled) return;
@@ -1513,14 +1515,14 @@ loginForm.addEventListener('submit', async (e) => {
   loginSubmit.setAttribute('aria-busy', 'true');
   try {
     // The CSRF token is single-use, so every attempt fetches a new one.
-    const tokenResp = await fetch('/api/csrf-token');
+    const tokenResp = await fetch('api/csrf-token');
     if (!tokenResp.ok) {
       loginFailed(`Sign-in failed (${tokenResp.status}).`);
       return;
     }
     const {csrf_token: csrfToken} = await tokenResp.json();
     const username = loginForm.username.value;
-    const resp = await fetch('/api/login', {
+    const resp = await fetch('api/login', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
       body: JSON.stringify({username, password: loginForm.password.value})
@@ -1545,7 +1547,7 @@ loginForm.addEventListener('submit', async (e) => {
 
 logoutBtn.addEventListener('click', async () => {
   try {
-    await fetch('/api/logout', {method: 'POST'});
+    await fetch('api/logout', {method: 'POST'});
   } catch {
     // Reload regardless: the page then asks the server whether a session remains.
   }
@@ -1614,10 +1616,10 @@ function jobAction(endpoint, past, confirmMsg, onDone) {
     void refresh();
   };
 }
-const runJob = jobAction('/api/jobs/run', 'started');
-const disableJob = jobAction('/api/jobs/disable', 'paused');
-const enableJob = jobAction('/api/jobs/enable', 'resumed');
-const deleteJob = jobAction('/api/jobs/delete', 'deleted',
+const runJob = jobAction('api/jobs/run', 'started');
+const disableJob = jobAction('api/jobs/disable', 'paused');
+const enableJob = jobAction('api/jobs/enable', 'resumed');
+const deleteJob = jobAction('api/jobs/delete', 'deleted',
   n => `Job "${n}" will be deleted. This cannot be undone.`,
   n => {
     rememberChange(n, null);
@@ -1797,7 +1799,7 @@ async function saveJob() {
   const execEl = document.getElementById('jobExec');
   const exec = execEl ? execEl.checked : false;
   const user = document.getElementById('jobUser').value;
-  const url = editing ? '/api/jobs/update' : '/api/jobs/create';
+  const url = editing ? 'api/jobs/update' : 'api/jobs/create';
   // Read before the request: the user may open another job meanwhile.
   const done = editing ? 'updated' : 'created';
   // A paused job stays paused across an update: the scheduler updates
@@ -2272,6 +2274,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Build version in the footer; fetched once, /health is auth-exempt.
-fetch('/health').then(r => r.json()).then(d => {
+fetch('health').then(r => r.json()).then(d => {
   if (d?.version) document.getElementById('footer-version').textContent = d.version;
 }).catch((err) => {console.error('Failed to fetch health:', err);});

@@ -114,7 +114,7 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 	// The same from an action's request, which answers 401 for real: the
 	// server has no session to run the job with.
 	got, err = chromedp.Run(ctx, chromedp.Evaluate[string](
-		`apiPost('/api/jobs/run', {name: 'e2e-web-login-error'}).then(() => `+errorText+`)`,
+		`apiPost('api/jobs/run', {name: 'e2e-web-login-error'}).then(() => `+errorText+`)`,
 		chromedp.EvalAwaitPromise))
 	if err != nil || got != invalid {
 		t.Fatalf("sign-in error after an action's late 401 = %q (err %v), want %q kept", got, err, invalid)
@@ -165,7 +165,7 @@ func TestE2E_WebUI_LoginErrorSurvivesAndRepeats(t *testing.T) {
 	// An action's 401 in a dialog without an error gives the reason.
 	got, err = chromedp.Run(ctx, chromedp.Evaluate[string](`(async () => {
 		setLoginError('');
-		await apiPost('/api/jobs/run', {name: 'e2e-web-login-error'});
+		await apiPost('api/jobs/run', {name: 'e2e-web-login-error'});
 		await new Promise(r => setTimeout(r, 200));
 		return `+errorText+`; })()`, chromedp.EvalAwaitPromise))
 	if err != nil || got != "Your session has expired. Sign in again." {

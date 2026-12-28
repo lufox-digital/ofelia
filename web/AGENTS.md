@@ -37,6 +37,7 @@
 - Semantic color vars: `--pico-ins-color` (green), `--pico-del-color` (red), `--pico-mark-background-color` (yellow)
 - All user data must be escaped via `escapeHtml()` before innerHTML insertion
 - Use `data-*` attributes + event delegation, not inline `onclick`
+- Request URLs in `app.js` and links in the templates are relative (`api/dashboard`, no slash at the start), so the UI also works below a path of a reverse proxy. `TestE2E_WebUI_BehindPathPrefix` checks each API request that the page makes; add a new one there.
 - Docker logs may contain ASCII control characters — clean them in the UI with `stripControlChars()`; stdout/stderr stream demuxing is handled server-side via `stdcopy.StdCopy` in the Docker adapter.
 
 ## API endpoints & polling (`server.go`, `dashboard.go`)

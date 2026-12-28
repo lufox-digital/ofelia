@@ -67,7 +67,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 		t.Helper()
 		js := fmt.Sprintf(`(() => { const f = (window.__fetch ??= window.fetch); window.__jobReq = {n: 0, done: false};
 			window.fetch = async (u, o) => {
-				if (!String(u).startsWith('/api/jobs/')) return f(u, o);
+				if (!String(u).startsWith('api/jobs/')) return f(u, o);
 				if (window.__jobReq.n++) return f(u, o);
 				try { return await (async (u, o, f) => { %s })(u, o, f); }
 				finally { setTimeout(() => { window.__jobReq.done = true; }, 100); }
@@ -538,7 +538,7 @@ func TestE2E_WebUI_Feedback(t *testing.T) {
 	// data on screen is the newer one's.
 	read("fail two refreshes a newer one outran", `(window.__sup = '', (async () => {
 		const f = window.fetch, held = [];
-		window.fetch = (u, o) => String(u).includes('/api/dashboard') && held.length < 2
+		window.fetch = (u, o) => String(u).includes('api/dashboard') && held.length < 2
 			? new Promise((_, reject) => held.push(reject)) : f(u, o);
 		const outrun = [refresh(), refresh()];
 		await refresh();
