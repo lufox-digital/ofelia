@@ -748,6 +748,14 @@ labels:
   ofelia.job-exec.backup.user: "root"
 ```
 
+Some options need a number, a duration, or `true` or `false`. If the value of a label is something else, for example `max-runtime: "ten"`, Ofelia logs an error with the container and the label, but not the value. Only the job of that label is affected:
+
+- If another container defines a job of the same name, that job runs.
+- If the same container defined the job before, the job keeps that definition.
+- Otherwise the job is not registered. This is also the case if Ofelia read the labels while the container did not exist, for example while Docker Compose created it again.
+
+In the last two cases, the health check reports the job until its labels are right. A global setting with such a value is ignored.
+
 ### Webhook Labels
 
 Define named webhooks using Docker labels on the **service container** (`ofelia.service: "true"`):
