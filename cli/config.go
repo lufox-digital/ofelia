@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -994,6 +995,14 @@ func (c *Config) dropLoadRefusalsNotIn(kind string, source JobSource, defined fu
 	}
 }
 
+// forgetLoadRefusals drops the reports of the refused definitions of name. The
+// caller settles the report that the scheduler keeps for the name.
+func (c *Config) forgetLoadRefusals(name string) {
+	c.refusedMu.Lock()
+	defer c.refusedMu.Unlock()
+	maps.DeleteFunc(c.loadRefusals, func(key loadRefusalKey, _ struct{}) bool { return key.name == name })
+}
+
 // loadRefusedLocked reports whether a refused definition of any kind or
 // source is called name. The caller holds refusedMu.
 func (c *Config) loadRefusedLocked(name string) bool {
@@ -1034,6 +1043,20 @@ func (c *Config) rememberRefusedChange(name, newHash string) bool {
 	}
 	c.refusedChanges[name] = newHash
 	return true
+}
+
+// reportRefusedChange logs that the scheduler refused the definition with hash
+// newHash that was to replace oldJob. A label reload runs on every container
+// event; the same refused definition is logged once.
+func (c *Config) reportRefusedChange(name, newHash string, oldJob core.Job, err error) {
+	if !c.rememberRefusedChange(name, newHash) {
+		return
+	}
+	msg := "the changed job is refused; the previous definition keeps running"
+	if c.sh.GetAnyJob(name) != oldJob {
+		msg = "the changed job is refused; nothing runs under its name"
+	}
+	c.logger.Error(msg, "job", name, "error", err)
 }
 
 // forgetRefusedChange drops the refused change of name and reports whether
@@ -1435,14 +1458,16 @@ func reconcileParsedJob[J jobConfig](c *Config, name string, cur J, curOK bool, 
 // syncJobMap updates the scheduler and the provided job map based on the parsed
 // configuration. The prep function is called on each job before comparison or
 // registration to set fields such as Name or Client and apply defaults; a job
-// it returns an error for is not registered.
+// it returns an error for is not registered. The jobs in settled stay as they
+// are, see replaceRetypedJobs.
 func syncJobMap[J jobConfig](
 	c *Config, current, parsed map[string]J, prep func(string, J) error, source JobSource, jobKind string,
+	settled map[jobKey]bool,
 ) {
 	prep = reportLoadRefusals(c, prep, jobKind, source)
 	defer c.dropLoadRefusalsNotIn(jobKind, source, func(name string) bool { _, ok := parsed[name]; return ok })
 	for name, j := range current {
-		if source != "" && j.GetJobSource() != source && j.GetJobSource() != "" {
+		if settled[jobKey{jobKind, name}] || (source != "" && j.GetJobSource() != source && j.GetJobSource() != "") {
 			continue
 		}
 		newJob, ok := parsed[name]
@@ -1459,6 +1484,9 @@ func syncJobMap[J jobConfig](
 	}
 
 	for name, j := range parsed {
+		if settled[jobKey{jobKind, name}] {
+			continue
+		}
 		cur, curOK := current[name]
 		// reconcileParsedJob may replace an existing job through RemoveJob,
 		// which forgets that the name was disabled.
@@ -1506,15 +1534,7 @@ func replaceIfChanged[J jobConfig](c *Config, name string, oldJob, newJob J, pre
 	// place; the old definition stays in the config, so the next reload
 	// compares against it again.
 	if err := c.sh.Precheck(name, newJob.GetSchedule()); err != nil {
-		// A label reload runs on every container event; the same refused
-		// definition is logged once.
-		if c.rememberRefusedChange(name, newHash) {
-			msg := "the changed job is refused; the previous definition keeps running"
-			if c.sh.GetAnyJob(name) != core.Job(oldJob) {
-				msg = "the changed job is refused; nothing runs under its name"
-			}
-			c.logger.Error(msg, "job", name, "error", err)
-		}
+		c.reportRefusedChange(name, newHash, oldJob, err)
 		return false
 	}
 	c.forgetRefusedChange(name)
@@ -1688,11 +1708,7 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	// Held under c.mu to mirror the INI live-reload path; ApplyLogLevel
 	// and initNotificationDedup do not re-enter c.mu. No deadlock risk.
 	c.refreshRuntimeKnobsAfterGlobalMerge(prevLogLevel, prevCooldown)
-	syncJobMap(c, c.ExecJobs, parsedLabelConfig.ExecJobs, assembleAs[*ExecJobConfig](c), JobSourceLabel, "exec")
-	syncJobMap(c, c.RunJobs, parsedLabelConfig.RunJobs, assembleAs[*RunJobConfig](c), JobSourceLabel, "run")
-	syncJobMap(c, c.LocalJobs, parsedLabelConfig.LocalJobs, assembleAs[*LocalJobConfig](c), JobSourceLabel, "local")
-	syncJobMap(c, c.ServiceJobs, parsedLabelConfig.ServiceJobs, assembleAs[*RunServiceConfig](c), JobSourceLabel, "service")
-	syncJobMap(c, c.ComposeJobs, parsedLabelConfig.ComposeJobs, assembleAs[*ComposeJobConfig](c), JobSourceLabel, "compose")
+	c.syncAllJobMaps(parsedLabelConfig, JobSourceLabel)
 	// Sync webhook configs from labels. Under c.mu like the job maps: the web
 	// server serializes WebhookConfigs under the read lock.
 	c.syncWebhookConfigs(parsedLabelConfig.WebhookConfigs)
@@ -1710,14 +1726,16 @@ func (c *Config) rebuildAfterGlobalChange() {
 	}
 }
 
-// syncAllJobMapsFromINI propagates parsed INI job maps into the live job maps
-// via syncJobMap for all five job types.
-func (c *Config) syncAllJobMapsFromINI(parsed *Config) {
-	syncJobMap(c, c.ExecJobs, parsed.ExecJobs, assembleAs[*ExecJobConfig](c), JobSourceINI, "exec")
-	syncJobMap(c, c.RunJobs, parsed.RunJobs, assembleAs[*RunJobConfig](c), JobSourceINI, "run")
-	syncJobMap(c, c.LocalJobs, parsed.LocalJobs, assembleAs[*LocalJobConfig](c), JobSourceINI, "local")
-	syncJobMap(c, c.ServiceJobs, parsed.ServiceJobs, assembleAs[*RunServiceConfig](c), JobSourceINI, "service")
-	syncJobMap(c, c.ComposeJobs, parsed.ComposeJobs, assembleAs[*ComposeJobConfig](c), JobSourceINI, "compose")
+// syncAllJobMaps propagates the job maps parsed from the INI file or from
+// container labels into the live job maps: first the jobs that changed their
+// kind, then each of the five kinds via syncJobMap.
+func (c *Config) syncAllJobMaps(parsed *Config, source JobSource) {
+	settled := c.replaceRetypedJobs(parsed, source)
+	syncJobMap(c, c.ExecJobs, parsed.ExecJobs, assembleAs[*ExecJobConfig](c), source, "exec", settled)
+	syncJobMap(c, c.RunJobs, parsed.RunJobs, assembleAs[*RunJobConfig](c), source, "run", settled)
+	syncJobMap(c, c.LocalJobs, parsed.LocalJobs, assembleAs[*LocalJobConfig](c), source, "local", settled)
+	syncJobMap(c, c.ServiceJobs, parsed.ServiceJobs, assembleAs[*RunServiceConfig](c), source, "service", settled)
+	syncJobMap(c, c.ComposeJobs, parsed.ComposeJobs, assembleAs[*ComposeJobConfig](c), source, "compose", settled)
 }
 
 func (c *Config) iniConfigUpdate() error {
@@ -1791,7 +1809,7 @@ func (c *Config) iniConfigUpdate() error {
 		c.rebuildAfterGlobalChange()
 	}
 
-	c.syncAllJobMapsFromINI(parsed)
+	c.syncAllJobMaps(parsed, JobSourceINI)
 	c.pruneScheduleRecords()
 	return nil
 }

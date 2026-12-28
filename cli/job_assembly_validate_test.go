@@ -77,7 +77,7 @@ func TestReload_RejectsInvalidJob(t *testing.T) {
 	broken := &RunJobConfig{}
 	broken.Schedule, broken.Command = "@daily", "echo broken"
 	syncJobMap(cfg, cfg.RunJobs, map[string]*RunJobConfig{"broken": broken},
-		assembleAs[*RunJobConfig](cfg), JobSourceLabel, "run")
+		assembleAs[*RunJobConfig](cfg), JobSourceLabel, "run", nil)
 	assert.Nil(t, cfg.sh.GetJob("broken"))
 	assert.NotContains(t, cfg.RunJobs, "broken")
 }

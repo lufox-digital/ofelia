@@ -76,7 +76,7 @@ func TestSyncJobMap_INIOverridingDisabledLabelJobStaysDisabled(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, current, parsed, prep, JobSourceINI, "exec")
+	syncJobMap(cfg, current, parsed, prep, JobSourceINI, "exec", nil)
 
 	require.Equal(t, "echo ini", current["testjob"].Command, "the INI job must have replaced the label job")
 	assert.True(t, cfg.sh.IsJobDisabled("testjob"), "the INI job must stay disabled")
@@ -110,7 +110,7 @@ func TestSyncJobMap_INIOverridingEnabledLabelJobStaysEnabled(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, current, parsed, prep, JobSourceINI, "exec")
+	syncJobMap(cfg, current, parsed, prep, JobSourceINI, "exec", nil)
 
 	require.Equal(t, "echo ini", current["testjob"].Command)
 	assert.False(t, cfg.sh.IsJobDisabled("testjob"))

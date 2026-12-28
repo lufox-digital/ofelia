@@ -252,7 +252,7 @@ func TestSyncJobMap_RemovesStaleLabelJobs(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec")
+	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec", nil)
 	assert.Empty(t, cfg.ExecJobs, "stale label job must be removed")
 	assert.Empty(t, cfg.sh.Entries(), "stale job must be removed from scheduler")
 }
@@ -286,7 +286,7 @@ func TestSyncJobMap_SkipsINIJobsWhenSyncingLabels(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec")
+	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec", nil)
 	assert.Len(t, cfg.ExecJobs, 1, "INI job must NOT be removed during label sync")
 	assert.Equal(t, JobSourceINI, cfg.ExecJobs["shared"].GetJobSource())
 }
@@ -325,7 +325,7 @@ func TestSyncJobMap_INIOverridesLabel(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceINI, "exec")
+	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceINI, "exec", nil)
 	// The INI job should override the label job
 	assert.Len(t, cfg.ExecJobs, 1)
 	assert.Equal(t, JobSourceINI, cfg.ExecJobs["shared"].GetJobSource())
@@ -367,7 +367,7 @@ func TestSyncJobMap_LabelIgnoredWhenINIExists(t *testing.T) {
 		return nil
 	}
 
-	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec")
+	syncJobMap(cfg, cfg.ExecJobs, parsed, prep, JobSourceLabel, "exec", nil)
 	// The INI job should remain unchanged
 	assert.Len(t, cfg.ExecJobs, 1)
 	assert.Equal(t, JobSourceINI, cfg.ExecJobs["shared"].GetJobSource())
