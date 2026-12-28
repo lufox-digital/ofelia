@@ -191,7 +191,11 @@ func (c *DaemonCommand) boot() (err error) {
 	if reportedVersion == "" {
 		reportedVersion = "dev"
 	}
-	c.healthChecker = web.NewHealthChecker(dockerProvider, c.scheduler, reportedVersion)
+	if config.noDocker != nil {
+		c.healthChecker = web.NewHealthCheckerWithoutDocker(c.scheduler, reportedVersion)
+	} else {
+		c.healthChecker = web.NewHealthChecker(dockerProvider, c.scheduler, reportedVersion)
+	}
 
 	// Stop the checker's periodic loop on shutdown, after the server that
 	// serves its result has gone (priority 20).
@@ -716,6 +720,11 @@ func (c *DaemonCommand) initPersistStore() error {
 	}
 	if err := c.persistStore.Load(); err != nil {
 		return fmt.Errorf("persist load %q: %w", c.persistStore.Path(), err)
+	}
+	if c.config != nil {
+		if err := c.config.checkStateWithoutDocker(c.persistStore.Snapshot().Jobs); err != nil {
+			return err
+		}
 	}
 	c.wireScheduleRecords()
 	snap := c.persistStore.Snapshot()

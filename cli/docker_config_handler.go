@@ -185,12 +185,7 @@ func NewDockerHandler(
 		}
 	}
 
-	// Start config file watcher (separate from container detection)
-	if c.configPollInterval > 0 {
-		c.wg.Go(func() {
-			c.watchConfig()
-		})
-	}
+	c.startConfigWatcher()
 
 	// Start container detection
 	c.recordMonitorMethod(c.useEvents)
@@ -293,6 +288,15 @@ func pingWithRetry(ctx context.Context, provider core.DockerProvider, count int,
 		}
 	}
 	return lastErr
+}
+
+// startConfigWatcher starts watchConfig unless config-poll-interval is 0.
+func (c *DockerHandler) startConfigWatcher() {
+	if c.configPollInterval > 0 {
+		c.wg.Go(func() {
+			c.watchConfig()
+		})
+	}
 }
 
 // watchConfig handles INI configuration file polling (separate from container detection).

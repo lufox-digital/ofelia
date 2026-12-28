@@ -66,6 +66,7 @@ type SystemInfo struct {
 type HealthChecker struct {
 	startTime      time.Time
 	dockerProvider core.DockerProvider
+	withoutDocker  bool
 	scheduler      *core.Scheduler
 	version        string
 	checks         map[string]HealthCheck
@@ -84,15 +85,22 @@ type HealthChecker struct {
 // The scheduler may be nil, in which case the scheduler check reports what it
 // can see rather than claiming health it has not established.
 func NewHealthChecker(dockerProvider core.DockerProvider, scheduler *core.Scheduler, version string) *HealthChecker {
-	hc := &HealthChecker{
-		startTime:      time.Now(),
-		dockerProvider: dockerProvider,
-		scheduler:      scheduler,
-		version:        version,
-		checks:         make(map[string]HealthCheck),
-		checkInterval:  30 * time.Second,
-		stop:           make(chan struct{}),
-	}
+	return startHealthChecker(&HealthChecker{dockerProvider: dockerProvider, scheduler: scheduler, version: version})
+}
+
+// NewHealthCheckerWithoutDocker creates a health checker for a daemon that runs
+// without Docker on purpose, because it has only local jobs. Its docker check is
+// healthy, whereas a missing provider in NewHealthChecker is an error.
+func NewHealthCheckerWithoutDocker(scheduler *core.Scheduler, version string) *HealthChecker {
+	return startHealthChecker(&HealthChecker{withoutDocker: true, scheduler: scheduler, version: version})
+}
+
+// startHealthChecker completes hc and starts its periodic checks.
+func startHealthChecker(hc *HealthChecker) *HealthChecker {
+	hc.startTime = time.Now()
+	hc.checks = make(map[string]HealthCheck)
+	hc.checkInterval = 30 * time.Second
+	hc.stop = make(chan struct{})
 	// Seed the snapshot GetHealth reports from, so a scrape landing
 	// before the first periodic check does not answer with zeroes.
 	runtime.ReadMemStats(&hc.memStats)
@@ -161,10 +169,14 @@ func (hc *HealthChecker) checkDocker() {
 		LastChecked: start,
 	}
 
-	if hc.dockerProvider == nil {
+	switch {
+	case hc.withoutDocker:
+		check.Status = HealthStatusHealthy
+		check.Message = "The daemon runs without Docker: it has only local jobs"
+	case hc.dockerProvider == nil:
 		check.Status = HealthStatusUnhealthy
 		check.Message = "Docker provider not initialized"
-	} else {
+	default:
 		// Try to ping Docker with a bounded context so a wedged daemon
 		// cannot hang the background ticker.
 		pingCtx, pingCancel := context.WithTimeout(context.Background(), dockerHealthCheckTimeout)
