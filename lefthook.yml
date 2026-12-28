@@ -147,6 +147,21 @@ commit-msg:
 pre-push:
   parallel: true
   commands:
+    # While a rebase is stopped, the branch name points to the commits from
+    # before it, and a push sends those without an error. lefthook skips a
+    # command if HEAD has nothing to push, as when the rebase stops at its
+    # first commit. A command that uses a list of files of its own always runs.
+    no-rebase-in-progress:
+      files: echo lefthook.yml
+      run: |
+        : {files}
+        for p in rebase-merge rebase-apply/rebasing; do # a stopped "git am" has no "rebasing"
+          if [ -e "$(git rev-parse --git-path "$p")" ]; then
+            echo "❌ A rebase is in progress. Finish or abort it before the push."
+            exit 1
+          fi
+        done
+
     golangci-lint:
       glob: "*.go"
       run: golangci-lint run --timeout=3m
