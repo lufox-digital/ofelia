@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.4] - 2026-12-29
+
+Fixes for container labels, for the start without Docker, for the web UI below a
+path, and for a reload that changes the type of a job. No option changes.
+
+**When you upgrade:** look in the log for `SECURITY POLICY VIOLATION` and for errors about
+container labels. With `allow-host-jobs-from-labels` off, a label job that mounts a path
+of the host is not registered. A label whose value does not fit its option is named in
+the log, and a new job with such a label is not registered.
+
+### Fixed
+
+- Container labels are checked for host settings by the same rule by which they are read. Before, the
+  spelling of an option made a difference, and a job could get a setting that needs
+  `allow-host-jobs-from-labels` although it was off
+- Label jobs that need `allow-host-jobs-from-labels` could stay after the setting was switched off. The
+  reload that switches it off now removes them, and logs each one
+- One wrong label value could stop the label jobs of all containers, for example a `max-runtime` for all
+  jobs that is no duration. It now affects only its own job. A job with a wrong label keeps the
+  definition that the same container gave it before, the log names the container and the label, and
+  the health check reports the job
+- A reload that changes the type of a job under the same name, for example from `[job-local "greet"]`
+  to `[job-exec "greet"]`, replaces the job and keeps its pause. Before, 10 of the 20 possible
+  changes lost the job until a restart or another change of its definition, and each of the 20 lost
+  the pause. If the new definition is refused, the old job keeps running. This holds for the config file
+  and for container labels ([#1103](https://github.com/lufox-digital/ofelia/issues/1103))
+- The daemon starts without Docker if the config file has only `job-local` jobs, the default Docker
+  socket does not exist, and no setting asks for Docker. The
+  [README](https://github.com/lufox-digital/ofelia#for-local-jobs-only-job-local) lists the
+  conditions. It logs a warning, and it loads no jobs from container labels until a restart with
+  Docker. Before, it stopped with "failed to connect to Docker daemon"
+  ([#1049](https://github.com/lufox-digital/ofelia/issues/1049))
+- The web UI works behind a reverse proxy that serves it below a path and removes that path, for
+  example at `https://tools.example.org/ofelia/`. Before, the page loaded but showed no data. The
+  address needs the slash at the end
+  ([#1043](https://github.com/lufox-digital/ofelia/issues/1043))
+
 ## [2.1.3] - 2026-12-28
 
 Fixes for mail with characters outside of ASCII, and for saving and editing jobs
