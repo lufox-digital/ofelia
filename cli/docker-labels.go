@@ -193,6 +193,7 @@ func (c *Config) buildFromDockerContainers(containers []DockerContainerInfo) err
 	markJobSource(c.ServiceJobs, JobSourceLabel)
 	markJobSource(c.RunJobs, JobSourceLabel)
 	markJobSource(c.ComposeJobs, JobSourceLabel)
+	c.removeForbiddenLabelJobs()
 
 	return nil
 }
@@ -340,8 +341,25 @@ type containerScan struct {
 	running   bool
 	isService bool
 	labels    map[string]string
-	runJobs   map[string]map[string]any
-	execJobs  map[string]map[string]any
+	jobs      containerJobMaps
+	// labelOf names the label of each job parameter.
+	labelOf map[jobKey]map[string]string
+}
+
+// ofType returns the jobs of the label job type.
+func (jm *containerJobMaps) ofType(jobType string) map[string]map[string]any {
+	switch jobType {
+	case jobExec:
+		return jm.exec
+	case jobRun:
+		return jm.run
+	case jobLocal:
+		return jm.local
+	case jobServiceRun:
+		return jm.service
+	default:
+		return jm.compose
+	}
 }
 
 func (c *Config) splitContainersLabelsIntoJobMapsByType(containers []DockerContainerInfo) (
@@ -360,9 +378,11 @@ func (c *Config) splitContainersLabelsIntoJobMapsByType(containers []DockerConta
 		execJobOwners:  make(map[string]string),
 	}
 
+	c.unreadable, c.labelOwners = make(map[jobKey][]labelValueError), make(map[jobKey]string)
 	for _, containerInfo := range sortContainers(containers) {
 		c.scanContainerLabels(m, containerInfo)
 	}
+	c.noteLabelNames(m)
 
 	return m.execJobs, m.localJobs, m.runJobs, m.serviceJobs, m.composeJobs, m.globalConfigs, m.webhookConfigs
 }
@@ -378,17 +398,24 @@ func (c *Config) scanContainerLabels(m *dockerLabelJobMaps, containerInfo Docker
 		// New jobs for the container, merged into the existing jobs later so a
 		// set `image` parameter takes precedence over the default propagated
 		// `container` parameter.
-		runJobs:  make(map[string]map[string]any),
-		execJobs: make(map[string]map[string]any),
+		jobs: containerJobMaps{
+			exec:    make(map[string]map[string]any),
+			local:   make(map[string]map[string]any),
+			run:     make(map[string]map[string]any),
+			service: make(map[string]map[string]any),
+			compose: make(map[string]map[string]any),
+		},
+		labelOf: make(map[jobKey]map[string]string),
 	}
 
 	for k, jobParamValue := range cs.labels {
 		c.processContainerLabel(m, cs, k, jobParamValue)
 	}
+	c.leaveOutUnreadableJobs(cs)
 
 	if !cs.isService {
-		addContainerNameToJobsIfNeeded(cs.execJobs, cs.name)
-		addContainerNameToJobsIfNeeded(cs.runJobs, cs.name)
+		addContainerNameToJobsIfNeeded(cs.jobs.exec, cs.name)
+		addContainerNameToJobsIfNeeded(cs.jobs.run, cs.name)
 	}
 
 	// `job-exec` - do not overwrite existing jobs with new jobs, only add new
@@ -396,9 +423,84 @@ func (c *Config) scanContainerLabels(m *dockerLabelJobMaps, containerInfo Docker
 	// multi-project host, #734); warn loudly before mergeJobMaps drops the
 	// loser so the dropped job never disappears in silence.
 	c.warnOnExecJobCollisions(m, cs)
-	m.execJobs = mergeJobMaps(m.execJobs, cs.execJobs, false)
+	c.noteLabelOwners(m, cs)
+	m.execJobs = mergeJobMaps(m.execJobs, cs.jobs.exec, false)
 	// `job-run` - overwrite existing jobs with new jobs if the container is running.
-	m.runJobs = mergeJobMaps(m.runJobs, cs.runJobs, cs.running)
+	m.runJobs = mergeJobMaps(m.runJobs, cs.jobs.run, cs.running)
+	// The other kinds take each parameter of the container.
+	mergeJobParams(m.localJobs, cs.jobs.local)
+	mergeJobParams(m.serviceJobs, cs.jobs.service)
+	mergeJobParams(m.composeJobs, cs.jobs.compose)
+}
+
+// leaveOutUnreadableJobs removes the jobs with a label whose value does not fit
+// from the scan, and notes them. A job without that label would be another job
+// than the one that the container defines.
+func (c *Config) leaveOutUnreadableJobs(cs *containerScan) {
+	for jobType, kind := range labelJobKinds {
+		jobs := cs.jobs.ofType(jobType)
+		for name, params := range jobs {
+			if fitsJob(jobType, params) && !hasOptionTwice(params) {
+				continue // the usual case, and much faster than each value alone
+			}
+			if labels := unreadableLabels(cs, jobType, name); len(labels) > 0 {
+				key := jobKey{kind, name}
+				c.unreadable[key] = append(c.unreadable[key], labels...)
+				delete(jobs, name)
+			}
+		}
+	}
+}
+
+// hasOptionTwice reports whether params has an option in two spellings. The
+// decoder then takes the value of one of them, not always the same.
+func hasOptionTwice(params map[string]any) bool {
+	seen := make([]string, 0, len(params))
+	for param := range params {
+		if slices.ContainsFunc(seen, func(other string) bool { return caseInsensitiveMatch(param, other) }) {
+			return true
+		}
+		seen = append(seen, param)
+	}
+	return false
+}
+
+// unreadableLabels returns the labels of the job called name whose values do
+// not fit. If each value fits alone and the job does not, it names the job.
+func unreadableLabels(cs *containerScan, jobType, name string) []labelValueError {
+	var found []labelValueError
+	for param, value := range cs.jobs.ofType(jobType)[name] {
+		if !fitsJob(jobType, map[string]any{param: value}) {
+			found = append(found, labelValueError{cs.name, cs.labelOf[jobKey{labelJobKinds[jobType], name}][param]})
+		}
+	}
+	if len(found) == 0 && !fitsJob(jobType, cs.jobs.ofType(jobType)[name]) {
+		found = append(found, labelValueError{cs.name, labelPrefix + "." + jobType + "." + name})
+	}
+	return found
+}
+
+// noteLabelOwners notes for each job of the scan that its container defines it,
+// by the rules by which scanContainerLabels merges the jobs into m.
+func (c *Config) noteLabelOwners(m *dockerLabelJobMaps, cs *containerScan) {
+	for jobType, kind := range labelJobKinds {
+		for name := range cs.jobs.ofType(jobType) {
+			_, inExec := m.execJobs[name]
+			_, inRun := m.runJobs[name]
+			if (jobType == jobExec && inExec) || (jobType == jobRun && inRun && !cs.running) {
+				continue
+			}
+			c.labelOwners[jobKey{kind, name}] = cs.name
+		}
+	}
+}
+
+// mergeJobParams adds the parameters of the jobs in src to those in dst.
+func mergeJobParams(dst, src map[string]map[string]any) {
+	for name, params := range src {
+		ensureJob(dst, name)
+		maps.Copy(dst[name], params)
+	}
 }
 
 // warnOnExecJobCollisions records the first container to contribute each scoped
@@ -413,7 +515,7 @@ func (c *Config) warnOnExecJobCollisions(m *dockerLabelJobMaps, cs *containerSca
 	if c.logger == nil {
 		return // collision warnings need a logger; match the nil-guarded sibling warn paths
 	}
-	for scopedName := range cs.execJobs {
+	for scopedName := range cs.jobs.exec {
 		owner, seen := m.execJobOwners[scopedName]
 		switch {
 		case !seen:
@@ -453,10 +555,7 @@ func (c *Config) processContainerLabel(m *dockerLabelJobMaps, cs *containerScan,
 	// Webhook labels are only processed from service containers.
 	if jobType == "webhook" {
 		if cs.isService {
-			if _, ok := m.webhookConfigs[jobName]; !ok {
-				m.webhookConfigs[jobName] = make(map[string]string)
-			}
-			m.webhookConfigs[jobName][jobParam] = jobParamValue
+			m.setWebhookParam(jobName, jobParam, jobParamValue)
 		}
 		return
 	}
@@ -473,15 +572,19 @@ func (c *Config) processContainerLabel(m *dockerLabelJobMaps, cs *containerScan,
 	if !canRunJobOnContainer(jobType, jobName, cs.name, cs.running, cs.isService, c.logger) || c.noteRemovedLabel(cs.name, k, jobParam) {
 		return
 	}
+	key := jobKey{labelJobKinds[jobType], scopedName}
+	if cs.labelOf[key] == nil {
+		cs.labelOf[key] = make(map[string]string)
+	}
+	cs.labelOf[key][jobParam] = k
+	applyJobParameterToJobMaps(jobType, jobName, jobParam, jobParamValue, scopedName, &cs.jobs)
+}
 
-	applyJobParameterToJobMaps(jobType, jobName, jobParam, jobParamValue, scopedName,
-		&containerJobMaps{
-			exec:    cs.execJobs,
-			local:   m.localJobs,
-			run:     cs.runJobs,
-			service: m.serviceJobs,
-			compose: m.composeJobs,
-		})
+func (m *dockerLabelJobMaps) setWebhookParam(webhook, param, value string) {
+	if _, ok := m.webhookConfigs[webhook]; !ok {
+		m.webhookConfigs[webhook] = make(map[string]string)
+	}
+	m.webhookConfigs[webhook][param] = value
 }
 
 func addContainerNameToJobsIfNeeded(jobs map[string]map[string]any, containerName string) {
@@ -521,6 +624,10 @@ func (c *Config) filterGlobalLabelKey(label, key, value, containerName string, g
 		return
 	}
 	if globalLabelAllowList[key] {
+		if !c.fitsGlobalOption(key, value) {
+			c.labelErrors = append(c.labelErrors, labelValueError{container: containerName, label: label})
+			return
+		}
 		globalConfigs[key] = value
 		return
 	}
@@ -761,8 +868,8 @@ func filterJobsWithHostEscalation(jobs map[string]map[string]any, jobType string
 	}
 	filtered := make(map[string]map[string]any, len(jobs))
 	for name, job := range jobs {
-		hostMounts, volSafe := extractHostVolumeMounts(job["volume"], logger, name)
-		volsFrom, vfSafe := extractVolumesFromSpecs(job["volumes-from"], logger, name)
+		hostMounts, volSafe := inAnySpelling(job, "volume", name, extractHostVolumeMounts, logger)
+		volsFrom, vfSafe := inAnySpelling(job, "volumes-from", name, extractVolumesFromSpecs, logger)
 		if volSafe && vfSafe && len(hostMounts) == 0 && len(volsFrom) == 0 {
 			filtered[name] = job
 			continue
@@ -788,6 +895,23 @@ func filterJobsWithHostEscalation(jobs map[string]map[string]any, jobType string
 			jobType, name, vectors))
 	}
 	return filtered
+}
+
+// inAnySpelling applies extract to each parameter of job that the decoder takes
+// for option, see caseInsensitiveMatch. It returns all that extract finds, and
+// whether each value was safe to read.
+func inAnySpelling(
+	job map[string]any, option, name string,
+	extract func(any, *slog.Logger, string) ([]string, bool), logger *slog.Logger,
+) (all []string, safe bool) {
+	safe = true
+	for key, value := range job {
+		if caseInsensitiveMatch(key, option) {
+			found, ok := extract(value, logger, name)
+			all, safe = append(all, found...), safe && ok
+		}
+	}
+	return all, safe
 }
 
 // labelHostEscalationStripKeys maps the normalized form (see normalizeKey)

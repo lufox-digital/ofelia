@@ -152,8 +152,12 @@ type Config struct {
 	configModTime     time.Time
 	sh                *core.Scheduler
 	dockerHandler     *DockerHandler
-	noDocker          error                // why the daemon runs without Docker, or nil; set by connectDocker only
-	metricsRecorder   core.MetricsRecorder // nil when metrics are off
+	labelErrors       []labelValueError            // the labels whose values do not fit, when they were read last
+	unreadable        map[jobKey][]labelValueError // the label jobs with such a value
+	labelOwners       map[jobKey]string            // the container that defines each label job
+	labelNames        map[string]bool              // the names of all jobs in the labels, as they were read
+	noDocker          error                        // why the daemon runs without Docker, or nil; set by connectDocker only
+	metricsRecorder   core.MetricsRecorder         // nil when metrics are off
 	logger            *slog.Logger
 	levelVar          *slog.LevelVar
 	notificationDedup *middlewares.NotificationDedup
@@ -858,9 +862,15 @@ func (c *Config) mergeJobsFromDockerContainers() {
 	if err != nil {
 		return
 	}
-	parsed := newScratchConfig(c)
-	_ = parsed.buildFromDockerContainers(dockerContainers)
-	c.reportRemovedLabels(parsed.removedOptions)
+	// The handler already watches the containers, and reads their labels too.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	parsed, ok := c.readLabels(dockerContainers)
+	if !ok {
+		return
+	}
+	c.reportLabelErrors(parsed)
+	c.labelOwners = parsed.labelOwners
 
 	mergeJobs(c, c.ExecJobs, parsed.ExecJobs, "exec")
 	mergeJobs(c, c.RunJobs, parsed.RunJobs, "run")
@@ -1490,7 +1500,7 @@ func syncJobMap[J jobConfig](
 		cur, curOK := current[name]
 		// reconcileParsedJob may replace an existing job through RemoveJob,
 		// which forgets that the name was disabled.
-		wasDisabled := curOK && c.wasDisabled(name)
+		wasDisabled := c.pauseOf(name, cur)
 		if reconcileParsedJob(c, name, cur, curOK, source, jobKind) {
 			addNewJob(c, name, j, prep, source, current, wasDisabled)
 		}
@@ -1672,9 +1682,13 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	// labels are parsed against a copy of it and merged back in the same
 	// locked section, so a [global] change in between is not undone.
 	c.mu.Lock()
-	parsedLabelConfig := newScratchConfig(c)
-	_ = parsedLabelConfig.buildFromDockerContainers(containers)
-	c.reportRemovedLabels(parsedLabelConfig.removedOptions)
+	// First, so that no job is kept that the present settings forbid.
+	c.removeForbiddenLabelJobs()
+	parsedLabelConfig, ok := c.readLabels(containers)
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
 
 	// Security: Log consolidated warning when syncing host-based jobs from container labels
 	if c.Global.AllowHostJobsFromLabels {
@@ -1709,6 +1723,9 @@ func (c *Config) dockerContainersUpdate(containers []DockerContainerInfo) {
 	// and initNotificationDedup do not re-enter c.mu. No deadlock risk.
 	c.refreshRuntimeKnobsAfterGlobalMerge(prevLogLevel, prevCooldown)
 	c.syncAllJobMaps(parsedLabelConfig, JobSourceLabel)
+	c.labelOwners = parsedLabelConfig.labelOwners
+	c.reportLabelErrors(parsedLabelConfig)
+	c.forgetPausesWithoutJob(parsedLabelConfig)
 	// Sync webhook configs from labels. Under c.mu like the job maps: the web
 	// server serializes WebhookConfigs under the read lock.
 	c.syncWebhookConfigs(parsedLabelConfig.WebhookConfigs)
@@ -1731,6 +1748,7 @@ func (c *Config) rebuildAfterGlobalChange() {
 // kind, then each of the five kinds via syncJobMap.
 func (c *Config) syncAllJobMaps(parsed *Config, source JobSource) {
 	settled := c.replaceRetypedJobs(parsed, source)
+	maps.Copy(settled, c.formerLabelJobs(parsed))
 	syncJobMap(c, c.ExecJobs, parsed.ExecJobs, assembleAs[*ExecJobConfig](c), source, "exec", settled)
 	syncJobMap(c, c.RunJobs, parsed.RunJobs, assembleAs[*RunJobConfig](c), source, "run", settled)
 	syncJobMap(c, c.LocalJobs, parsed.LocalJobs, assembleAs[*LocalJobConfig](c), source, "local", settled)
@@ -1799,6 +1817,7 @@ func (c *Config) iniConfigUpdate() error {
 	c.logger.Debug(fmt.Sprintf("applied config files from %s", strings.Join(files, ", ")))
 	if globalChanged {
 		c.Global = parsed.Global
+		c.removeForbiddenLabelJobs()
 		c.sh.SetGlobalMaxRuntime(c.Global.MaxRuntime)
 		c.applyMaxConcurrentJobs()
 	}

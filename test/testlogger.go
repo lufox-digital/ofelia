@@ -21,6 +21,7 @@ type Handler struct {
 type LogEntry struct {
 	Level   string
 	Message string
+	Attrs   string // the attributes of the call, not those of WithAttrs
 }
 
 // NewHandler creates a new test handler that captures all log levels.
@@ -41,9 +42,15 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	var attrs strings.Builder
+	r.Attrs(func(a slog.Attr) bool {
+		attrs.WriteString(" " + a.String())
+		return true
+	})
 	h.records = append(h.records, LogEntry{
 		Level:   r.Level.String(),
 		Message: r.Message,
+		Attrs:   attrs.String(),
 	})
 	return nil
 }
@@ -115,6 +122,15 @@ func (h *Handler) HasWarning(substr string) bool {
 		}
 	}
 	return false
+}
+
+// Text returns all logged messages with their attributes, one per line.
+func (h *Handler) Text() string {
+	var text strings.Builder
+	for _, e := range h.GetMessages() {
+		text.WriteString(e.Level + " " + e.Message + e.Attrs + "\n")
+	}
+	return text.String()
 }
 
 // Clear clears all captured messages.
