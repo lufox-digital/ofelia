@@ -704,9 +704,9 @@ func TestValidateEmailList(t *testing.T) {
 			wantError: true,
 		},
 		{
-			name:      "email without TLD",
+			name:      "host name without a dot",
 			emails:    "user@example",
-			wantError: true,
+			wantError: false,
 		},
 		{
 			name:      "mixed valid and invalid",

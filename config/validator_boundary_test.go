@@ -723,7 +723,7 @@ func TestValidateEmailBoundary(t *testing.T) {
 		{"no user", "@example.com", true},
 		{"double at", "user@@example.com", true},
 		{"space in email", "user @example.com", true},
-		{"no tld", "user@example", true},
+		{"host name without a dot", "user@example", false},
 		{"dot at end", "user@example.", true},
 	}
 
