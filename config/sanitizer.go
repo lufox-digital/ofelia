@@ -6,7 +6,6 @@ package config
 import (
 	"fmt"
 	"html"
-	"net/mail"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -266,14 +265,11 @@ func (s *Sanitizer) ValidateEmailList(emails string) error {
 	}
 
 	emailList := strings.Split(emails, ",")
-	emailRegex := regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
 
 	for i, email := range emailList {
-		email = strings.TrimSpace(email)
-		// The mailer parses each address with net/mail and sends to none of
-		// them when one fails, for example "a..b@example.com".
-		_, err := mail.ParseAddress(email)
-		if err != nil || !emailRegex.MatchString(email) {
+		// With one wrong address, the mailer sends to none of them, or only to
+		// the others.
+		if !isMailAddress(email) {
 			return fmt.Errorf("invalid email address at position %d", i+1)
 		}
 	}

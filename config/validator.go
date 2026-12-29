@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,17 +123,20 @@ func (v *Validator) ValidateURL(field, value string) {
 	}
 }
 
-// ValidateEmail validates that a string is a valid email
+// ValidateEmail validates that a string is one address that the mailer can send
+// to or from
 func (v *Validator) ValidateEmail(field, value string) {
 	if value == "" {
 		return
 	}
 
-	emailRegex := regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
-	if !emailRegex.MatchString(value) {
-		v.AddError(field, value, "must be a valid email address")
+	if !isMailAddress(value) {
+		v.AddError(field, value, invalidEmailMessage)
 	}
 }
+
+// invalidEmailMessage is the error for a value that is not one mail address.
+const invalidEmailMessage = "must be a valid email address"
 
 // ValidateCronExpression validates a cron expression using go-cron's parser.
 // This handles all formats: descriptors (@daily), @every intervals, standard
@@ -415,8 +417,10 @@ func (cv *Validator2) validateSpecificStringField(v *Validator, path string, str
 	switch fieldKey(path) {
 	case keySchedule, "cron":
 		cv.validateCronField(v, path, str)
-	case "email-to", "email-from":
+	case keyEmailTo:
 		cv.validateEmailField(v, path, str)
+	case "email-from":
+		cv.validateSenderField(v, path, str)
 	case "web-address", "pprof-address":
 		cv.validateAddressField(v, path, str)
 	case "log-level":
@@ -448,12 +452,30 @@ func (cv *Validator2) performSecurityValidation(v *Validator, path string, str s
 		return true
 	}
 
-	// General string sanitization for all fields
-	if _, err := cv.sanitizer.SanitizeString(str, 1024); err != nil {
-		v.AddError(path, str, fmt.Sprintf("input validation failed: %v", err))
-		return false
+	// General string sanitization for all fields. The length limit counts for
+	// each entry of a list: a list can have any number of them.
+	values := []string{str}
+	if isListKey(fieldKey(path)) {
+		values = strings.Split(str, ",")
+	}
+	for _, value := range values {
+		if _, err := cv.sanitizer.SanitizeString(value, 1024); err != nil {
+			v.AddError(path, str, fmt.Sprintf("input validation failed: %v", err))
+			return false
+		}
 	}
 	return true
+}
+
+// isListKey reports whether the setting holds several entries, separated by
+// commas.
+func isListKey(key string) bool {
+	switch key {
+	case keyEmailTo, "webhooks", "webhook-webhooks", "webhook-allowed-hosts", "webhook-trusted-preset-sources":
+		return true
+	default:
+		return false
+	}
 }
 
 // validateCronField validates cron expression fields

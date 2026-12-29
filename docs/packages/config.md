@@ -369,7 +369,7 @@ if err != nil {
     return err
 }
 // Validates comma-separated list
-// Format: local@domain.tld
+// Format: local@domain or Name <local@domain>, as the mailer accepts it
 ```
 
 ## Integrated Configuration Validation
