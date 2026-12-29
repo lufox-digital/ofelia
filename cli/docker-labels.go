@@ -589,13 +589,21 @@ func (m *dockerLabelJobMaps) setWebhookParam(webhook, param, value string) {
 
 func addContainerNameToJobsIfNeeded(jobs map[string]map[string]any, containerName string) {
 	for _, job := range jobs {
-		if _, hasImage := job["image"]; hasImage {
-			continue
-		}
-		if _, hasContainer := job["container"]; !hasContainer {
+		if !hasOption(job, "image") && !hasOption(job, "container") {
 			job["container"] = containerName
 		}
 	}
+}
+
+// hasOption reports whether job has a parameter that the decoder takes for
+// option, see caseInsensitiveMatch.
+func hasOption(job map[string]any, option string) bool {
+	for param := range job {
+		if caseInsensitiveMatch(param, option) {
+			return true
+		}
+	}
+	return false
 }
 
 // mergeJobMaps merges two maps into a new map.
@@ -759,9 +767,13 @@ const (
 	labelParamEnvFrom = "env-from"
 )
 
+// listLabelParams are the options whose label can hold a JSON array.
+var listLabelParams = []string{
+	"volume", "environment", "volumes-from", "depends-on", "on-success", "on-failure", labelParamEnvFile, labelParamEnvFrom,
+}
+
 func setJobParam(params map[string]any, paramName, paramVal string) {
-	switch strings.ToLower(paramName) {
-	case "volume", "environment", "volumes-from", "depends-on", "on-success", "on-failure", labelParamEnvFile, labelParamEnvFrom:
+	if slices.ContainsFunc(listLabelParams, func(option string) bool { return caseInsensitiveMatch(paramName, option) }) {
 		arr := []string{} // allow providing JSON arr of volume mounts or dependency lists
 		if err := json.Unmarshal([]byte(paramVal), &arr); err == nil {
 			params[paramName] = arr
