@@ -389,6 +389,9 @@ The version comes from the git tag. Pushing the tag is the release: CI creates
 the GitHub release, so never create it by hand (`gh release create` or the web
 form). Under immutable releases a release created that way burns the version.
 
+For a new major version, publish the announcement first and start with step 1 on
+the planned date (AGENTS.md, "Release process").
+
 1. **Open the release pull request.** Run `make changelog-collect`, which moves
    every `changelog.d/` fragment into `## [Unreleased]` of `CHANGELOG.md`, then
    rename `## [Unreleased]` to the version and add a new empty

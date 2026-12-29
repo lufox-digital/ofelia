@@ -78,6 +78,18 @@ This file explains repo‑wide conventions and where to find scoped rules.
   releases a lightweight tag from that command burns the version name
   permanently. The order is: cut the release PR, merge it, tag `main`'s merge
   commit with `git tag -s vX.Y.Z`, push the tag, wait.
+- **Announce a new major version before you open its release PR.** Publish the
+  announcement in the [Announcements category](https://github.com/lufox-digital/ofelia/discussions/categories/announcements)
+  of GitHub Discussions, at least 7 days before the tag push. Open the release
+  PR only on the planned date, because `make changelog-check` fails for every
+  new fragment between its merge and the tag push. The push of `vX.0.0` moves
+  the image tags `latest` and `latest-compose` to the new major version, so
+  every deployment on these tags gets the breaking changes with its next pull.
+  The announcement names the breaking changes, the planned date of
+  the tag push and the image tags that stay on the current major version: for
+  version 2, `2` instead of `latest` and `2-compose` instead of
+  `latest-compose`. It also says that the old major version is no longer
+  supported after the release (SECURITY.md, "Supported Versions").
 - **The release PR runs `make changelog-collect` before it renames
   `[Unreleased]`** (CONTRIBUTING.md, "Creating a Release", has the steps). The command appends every `changelog.d/` fragment under
   its heading and deletes the fragment. `make changelog-check` fails while
